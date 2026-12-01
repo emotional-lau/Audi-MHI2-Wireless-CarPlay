@@ -47,10 +47,12 @@ flowchart LR
   - **Zero-flash pairing persistence & graceful Bluetooth release**: Cold boots skip initial pairing via persisted identity verification, and Classic Bluetooth links are cleanly released once wireless CarPlay starts;
   - **Pure-RAM No-SIM popup suppression (verified on real vehicle)**: Eliminates the OEM "No data connection / Please insert SIM card" popup triggered when joining the vehicle AP—with zero flash writes and full preservation of iPhone 4G/5G cellular data—paired with `/ramdisk` footprint slimming (~5.5–6.0 MiB / 29–30% steady-state) verified across multi-minute continuous voice call and music sessions;
   - **Audi Virtual Cockpit cluster map projection compatibility (verified on real vehicle)**: Coexists cleanly with existing cluster projection patches in pure RAM; smooth cluster map/navigation rendering and center/cluster screen switching verified concurrently with zero-underrun 48 kHz music and 16 kHz navigation prompts;
-  - **Audi Virtual Cockpit wireless Now Playing metadata & progress (verified on real vehicle)**: After ruling out the dedicated DataStream path, bidirectional iAP2 metadata subscription over the standard control-command path is now live and verified across 10+ minute real-vehicle drives with frequent track switches—correctly displaying the **Apple CarPlay source icon/title**, **3-line metadata (Title / Artist / Album)**, and **synchronized progress bar** with `underruns=0` and zero crashes;
-  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, wireless Now Playing metadata, and 48 kHz audio completed with **0 new crashes, 0 errors, `underruns=0`**, and `/ramdisk` steady at ~`29–30%`.
+  - **Audi Virtual Cockpit wireless Now Playing metadata & 1 Hz smooth progress (verified on real vehicle)**: Bidirectional iAP2 metadata subscription over the standard control-command path is paired with 1 Hz monotonic clock smoothing, track-duration rounding alignment, and cold-boot discovery race hardening—consistently launching straight into the **Apple CarPlay source icon/title**, **3-line metadata (Title / Artist / Album)**, and **jitter-free synchronized progress bar** with `underruns=0` and zero crashes;
+  - **Audi Virtual Cockpit wireless cellular signal indicator & clean restore (verified on real vehicle)**: Live iPhone cellular signal bars update dynamically in the cluster status bar and cleanly revert to OEM state upon wireless CarPlay disconnect;
+  - **Audi Virtual Cockpit wireless album cover art (verified on real vehicle)**: Wireless artwork transfer bridging and upstream cluster module callback-rebind compatibility fixes are verified across 10+ consecutive track switches—every track's album cover updates live, remaining resilient across Siri voice handovers and screen toggles;
+  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, wireless Now Playing metadata, album cover art, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, `underruns=0`**, and `/ramdisk` steady at ~`29–30%`.
 - **Next-phase polish & remaining items (work in progress)**:
-  - **Cluster album cover art & minor 1 s remaining-time rounding polish**: Next step adds wireless album cover-art bridging alongside a +500 ms track-duration rounding tweak (fixing a minor 1 s remaining-time discrepancy between center display and cluster);
+  - **Virtual Cockpit RGI turn-by-turn maneuver arrows (next priority)**: Build on the stabilized wireless session and cluster bus to add CarPlay Route Guidance Indication (RGI) maneuver cards on the cluster;
   - **Daily auto-run mode & final boundary regression**: Trigger-free daily SD startup, log rotation, and full regression checks across Siri/mic uplink, telephony, wired USB CarPlay, and OEM Bluetooth audio.
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay`
@@ -59,9 +61,11 @@ flowchart LR
 | --- | --- | --- |
 | **Virtual Cockpit full-screen map / navigation cluster projection** | **✅ Verified on real vehicle** | Coexists cleanly in pure RAM; smooth rendering, stable center/cluster switching, and zero-underrun concurrent audio |
 | **Cluster call state & CarPlay disclaimer skip** | **✅ Compatible out of the box** | Works directly through stock OEM infotainment interfaces in wireless mode |
-| **Wireless cluster Now Playing metadata & progress** | **✅ Verified on real vehicle** | Displays Apple CarPlay source icon/subtitle, 3-line Title/Artist/Album metadata, and synchronized progress across track changes with zero crashes and `underruns=0` (minor 1 s duration-rounding polish queued with cover art) |
-| **Album cover art on cluster** | **📋 Next priority** | Planned extension building on the stabilized wireless control & metadata session |
-| **Cluster 3D maneuver cards & phone recents/favorites/dialing** | **📋 Planned** | Wired implementation relies on USB protocol paths; wireless bridging planned after general control-session bring-up |
+| **Wireless cluster Now Playing metadata & 1 Hz smooth progress** | **✅ Verified on real vehicle** | Cold-boot-hardened direct entry into Apple CarPlay source with 3-line Title/Artist/Album metadata, 1 Hz clock smoothing, duration-rounding alignment, zero crashes, and `underruns=0` |
+| **Cluster cellular signal bars** | **✅ Verified on real vehicle** | Live iPhone cellular bars in the cluster top bar with clean OEM state restoration on disconnect |
+| **Album cover art on cluster** | **✅ Verified on real vehicle** | Live wireless artwork transfer updating cleanly on every track skip across continuous multi-track drives |
+| **Cluster 3D maneuver cards (RGI)** | **🚧 Next priority** | Queued next on top of the verified wireless control session & cluster bus |
+| **Cluster phone recents / favorites / dialing** | **📋 Planned** | Future evaluation following RGI maneuver integration |
 
 ## 3. Public Directory Contents
 
