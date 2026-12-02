@@ -51,23 +51,22 @@ flowchart LR
   - **Audi Virtual Cockpit wireless cellular signal indicator & clean restore (verified on real vehicle)**: Live iPhone cellular signal bars update dynamically in the cluster status bar and cleanly revert to OEM state upon wireless CarPlay disconnect;
   - **Audi Virtual Cockpit wireless album cover art (verified on real vehicle)**: Wireless artwork transfer bridging and upstream cluster module callback-rebind compatibility fixes are verified across 10+ consecutive track switches—every track's album cover updates live, remaining resilient across Siri voice handovers and screen toggles;
   - **Audi Virtual Cockpit wireless 3D turn-by-turn maneuver cards (RGI, verified on real vehicle)**: Wireless Route Guidance Indication (RGI) events and cluster maneuver card rendering verified across 20+ minute continuous navigation drives with hundreds of live updates near wired fluidity and clean reset on route cancel, concurrent with cluster map and zero-underrun audio;
-  - **Audi Virtual Cockpit wireless phone lists, dialing & live call popups (Phase 1 verified on real vehicle)**: Cluster recent calls list (with local timezone alignment), cluster dial-out, and incoming/outgoing/active call status popups with post-hangup call list refresh all verified on real hardware;
-  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, phone lists/call popups, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, `underruns=0`**, and `/ramdisk` steady at ~`29–34%`.
+  - **Audi Virtual Cockpit wireless telephony suite (Phases 1 & 2 verified on real vehicle)**: Full cluster phone integration covering recent calls list, cluster dial-out, incoming/outgoing/active call status popups, post-hangup refresh, bidirectional cluster call controls (mute/hold/resume/answer/hangup with instant response), and **automatic dynamic multi-timezone + DST synchronization** tracking live phone timezone changes;
+  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, bidirectional telephony with dynamic timezone sync, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, zero-underrun steady audio**, and `/ramdisk` steady at ~`29–34%`.
 - **Next-phase polish & remaining items (work in progress)**:
-  - **Bidirectional cluster call controls & dynamic multi-timezone sync (pending)**: Add reverse cluster call action controls (answer/hangup/mute/hold) and automatic multi-timezone sync for global open-source compatibility;
-  - **Daily auto-run mode & final boundary regression**: Trigger-free daily SD startup, log rotation, and full regression checks across Siri/mic uplink, telephony, wired USB CarPlay, and OEM Bluetooth audio.
+  - **Daily auto-run mode & final boundary regression**: Trigger-free daily SD startup, log rotation, and full regression checks across Siri/mic uplink, telephony (including multi-call swap), wired USB CarPlay, and OEM Bluetooth audio.
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay`
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | **Virtual Cockpit full-screen map / navigation cluster projection** | **✅ Verified on real vehicle** | Coexists cleanly in pure RAM; smooth rendering, stable center/cluster switching, and zero-underrun concurrent audio |
-| **Cluster call popups & CarPlay disclaimer skip** | **✅ Verified on real vehicle** | Live incoming, outgoing, and active call status popups plus disclaimer skip verified on car; cluster-side answer/mute/hold button actions remain for Phase 2 |
+| **Cluster call popups & bidirectional call controls** | **✅ Verified on real vehicle** | Live incoming/outgoing/active call popups, CarPlay disclaimer skip, and cluster-side answer/hangup/mute/hold controls all verified on car |
 | **Wireless cluster Now Playing metadata & 1 Hz smooth progress** | **✅ Verified on real vehicle** | Cold-boot-hardened direct entry into Apple CarPlay source with 3-line Title/Artist/Album metadata, 1 Hz clock smoothing, duration-rounding alignment, zero crashes, and `underruns=0` |
 | **Cluster cellular signal bars** | **✅ Verified on real vehicle** | Live iPhone cellular bars in the cluster top bar with clean OEM state restoration on disconnect |
 | **Album cover art on cluster** | **✅ Verified on real vehicle** | Live wireless artwork transfer updating cleanly on every track skip across continuous multi-track drives |
 | **Cluster 3D maneuver cards (RGI)** | **✅ Verified on real vehicle** | 20+ minute continuous navigation tested near wired smoothness, with clean reset on route cancellation |
-| **Cluster phone recents / favorites / dialing** | **✅ Phase 1 verified on real vehicle** | Recent calls list, local-time timestamps, and cluster dial-out verified on car; bidirectional button controls queued for Phase 2 |
+| **Cluster phone recents, dialing & dynamic timezone** | **✅ Verified on real vehicle** | Recent calls list, cluster dial-out, post-call refresh, and automatic multi-timezone + DST synchronization all verified on real vehicle |
 
 ## 3. Public Directory Contents
 
