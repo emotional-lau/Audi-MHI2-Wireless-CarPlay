@@ -57,7 +57,8 @@ flowchart LR
   - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, bidirectional telephony with dynamic timezone sync, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, zero-underrun steady audio**, and `/ramdisk` down to **`~2%`** in cardless auto-start mode.
 - **Next-phase roadmap (work in progress)**:
   - **Phase 2 — Multi-device support & generalization**: Removing single-device constraints to support multiple iPhones and generalized deployment across compatible MHI2 P0916 units;
-  - **Final boundary regression & documentation**: Comprehensive regression validation across Siri/mic uplink, multi-call handling, wired USB CarPlay, and OEM Bluetooth audio/telephony fallback, alongside ongoing public documentation updates.
+  - **Final boundary regression & documentation**: Comprehensive regression validation across Siri/mic uplink, multi-call handling, wired USB CarPlay, and OEM Bluetooth audio/telephony fallback, alongside ongoing public documentation updates;
+  - **Firmware check & future beta sign-up (hobby project, no ETA)**: Running a classic **Harman MHI2 (NVIDIA Tegra, `MHI2_*` train — not Qualcomm `MHI2Q_*`)** with factory Wi‑Fi (`uap0`), working OEM wired CarPlay, and M.I.B.? Drop your car and firmware train in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) — no files needed right now. No prebuilt binaries are hosted here; future test builds will be shared privately for free personal testing only.
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay`
 
@@ -84,7 +85,7 @@ This public showcase includes only standalone generic C cryptographic primitives
 
 ## 4. Referenced Projects & Attribution
 
-Research and protocol analysis referenced the following 5 open-source projects (with specific areas credited):
+Research and protocol analysis referenced the following 6 open-source projects (with specific areas credited):
 
 1. **[joeyQuery/MHI2-wirelessCarPlay](https://github.com/joeyQuery/MHI2-wirelessCarPlay)**
    - **Referenced for**: Classic MHI2 Bluetooth iAP2 / DIO / AirPlay boundary tracing and firmware comparison notes.
@@ -93,13 +94,20 @@ Research and protocol analysis referenced the following 5 open-source projects (
    - **Referenced for**: MIB2 High (QNX) Bluetooth service lifecycle management, Wi‑Fi AP integration, and platform extension architecture.
 
 3. **[luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)**
-   - **Referenced for**: Wireless CarPlay protocol stages (iAP2 authentication & Wi‑Fi handover parameters, Bonjour control discovery & session trigger, system integrator architecture, and stock AirPlay `210.81` pairing/streaming boundaries).
+   - **Referenced for**: Wireless CarPlay protocol stages (iAP2 authentication & Wi‑Fi handover parameters, Bonjour control discovery & session trigger, system integrator architecture, stock AirPlay `210.81` pairing/streaming boundaries, as well as the standalone GEM green-menu control page concept and idempotent manifest-based clean uninstall approach).
 
 4. **[congobg/MHI2Q_WiFi_CarPlay](https://github.com/congobg/MHI2Q_WiFi_CarPlay)**
-   - **Referenced for**: Stock `libairplay.so (210.81)` wireless audio relay design (`/info` audio format advertisement, stream type mapping, UDP decoding paced against the stock jitter buffer playhead into PCM, and Opus microphone uplink).
+   - **Referenced for**: Stock `libairplay.so (210.81)` wireless audio relay design (`/info` audio format advertisement, stream type mapping, UDP decoding paced against the stock jitter buffer playhead into PCM, Opus microphone uplink, as well as the `/dev/ooc/startup` SWDL bypass and emergency disable anti-brick guard concepts).
 
 5. **[chefranov/mhi2-au37x-carplay](https://github.com/chefranov/mhi2-au37x-carplay)**
    - **Referenced for**: Audi MHI2 AU37x Virtual Cockpit cluster projection and extension project; our pure-RAM wireless CarPlay layer achieves side-by-side coexistence with it on real hardware and continues adding wireless support for its cluster features.
+
+6. **[Mr-MIBonk/M.I.B._More-Incredible-Bash](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash)**
+   - **Referenced for**: MIB2 community maintenance and green-menu custom-script framework (`Run Custom Script` installation entry point and tooling foundation).
+
+Special thanks also go to **Antigravity (AI collaborator)** for continuous in-depth technical collaboration across protocol research, offline QNX/ARM32 build and emulation verification, audio/protocol troubleshooting, and documentation maintenance.
+
+> All references above are strictly limited to public protocol specifications and architectural research; all source code in this repository is independently developed from scratch (clean-room) with no third-party GPLv3 code copied or linked.
 
 ---
 

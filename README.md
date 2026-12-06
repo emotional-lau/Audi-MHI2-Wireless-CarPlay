@@ -57,7 +57,8 @@ flowchart LR
   - **网络栈长时稳定性多轮实车复核通过**：全速负载下（主屏 + 虚拟座舱副屏地图 + RGI 导航箭头 + 无线曲目与封面 + 双向电话与动态时区 + 信号格 + 48 kHz 音频并发）多轮长时驾驶测试全程 **`0` 新增崩溃、`0` 报错、全路音频稳定零欠载**；脱卡开机自启形态下 `/ramdisk` 稳定降至约 **`2%`**。
 - **下一阶段规划（非完整版）**：
   - **阶段 2 — 多设备支持与通用化适配**：解除单机约束，支持多台 iPhone 无缝切换与面向其他兼容 MHI2 P0916 车机的通用化部署；
-  - **最终边界回归与文档完善**：完成 Siri / 车载麦克风语音上行、来去电与双通切换、原厂有线 USB CarPlay 以及断开无线 CarPlay 后原厂蓝牙音乐（A2DP）/ 电话（HFP）全边界零回归验收，并持续完善公开技术文档。
+  - **最终边界回归与文档完善**：完成 Siri / 车载麦克风语音上行、来去电与双通切换、原厂有线 USB CarPlay 以及断开无线 CarPlay 后原厂蓝牙音乐（A2DP）/ 电话（HFP）全边界零回归验收，并持续完善公开技术文档；
+  - **固件摸底与未来内测登记（无 ETA，个人业余项目）**：如果你使用的是配备原厂车载 Wi‑Fi（`uap0`）、原厂有线 CarPlay 及 M.I.B. 的经典 **Harman MHI2（NVIDIA Tegra，`MHI2_*` 固件，不含高通 `MHI2Q_*`）**，欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 回复登记你的车机固件版本。公开仓库不直接分发成品刷机包，后续测试包仅面向登记志愿者私下免费提供用于个人非商业测试。
 
 ### 附：与 `chefranov/mhi2-au37x-carplay` 仪表项目的无线适配进度
 
@@ -84,7 +85,7 @@ flowchart LR
 
 ## 四、参考项目与致谢
 
-本项目在前期协议分析与技术架构调研过程中主要参考了以下 5 个开源项目（已分别注明具体参考方向）：
+本项目在前期协议分析与技术架构调研过程中主要参考了以下 6 个开源项目（已分别注明具体参考方向）：
 
 1. **[joeyQuery/MHI2-wirelessCarPlay](https://github.com/joeyQuery/MHI2-wirelessCarPlay)**
    - **参考内容**：经典 MHI2 平台的蓝牙 iAP2 / DIO / AirPlay 边界追踪分析与固件对照研究记录。
@@ -93,13 +94,20 @@ flowchart LR
    - **参考内容**：MIB2 High（QNX）平台蓝牙服务生命周期管理、Wi‑Fi 热点接入与系统扩展架构实践。
 
 3. **[luka-dev/mib2q-carplay-rgi](https://github.com/luka-dev/mib2q-carplay-rgi)**
-   - **参考内容**：无线 CarPlay 完整协议阶段设计（iAP2 认证与 Wi‑Fi 交接参数、Bonjour 控制发现与连接触发、系统集成管理器架构，以及原厂 AirPlay `210.81` 的配对与流媒体交互边界）。
+   - **参考内容**：无线 CarPlay 完整协议阶段设计（iAP2 认证与 Wi‑Fi 交接参数、Bonjour 控制发现与连接触发、系统集成管理器架构、原厂 AirPlay `210.81` 配对与流媒体交互边界，以及 GEM 绿菜单独立控制页与幂等清单化无痕卸载思路）。
 
 4. **[congobg/MHI2Q_WiFi_CarPlay](https://github.com/congobg/MHI2Q_WiFi_CarPlay)**
-   - **参考内容**：基于原厂 `libairplay.so (210.81)` 的无线音频中继思路（无线 `/info` 音频能力声明、媒体流类型兼容映射、UDP 解码并结合原厂抖动缓冲播放进度限速回喂 PCM，以及麦克风上行编码方案）。
+   - **参考内容**：基于原厂 `libairplay.so (210.81)` 的无线音频中继思路（无线 `/info` 音频能力声明、媒体流类型兼容映射、UDP 解码并结合原厂抖动缓冲播放进度限速回喂 PCM、麦克风上行编码方案，以及 `/dev/ooc/startup` SWDL 旁路与应急禁用防砖护栏思路）。
 
 5. **[chefranov/mhi2-au37x-carplay](https://github.com/chefranov/mhi2-au37x-carplay)**
    - **参考内容**：面向奥迪 MHI2 AU37x 虚拟座舱的仪表 CarPlay 副屏投屏与扩展项目；本项目针对车主实车已装环境完成了纯内存无线共存适配，并持续推进相关仪表扩展功能的无线化支持。
+
+6. **[Mr-MIBonk/M.I.B._More-Incredible-Bash](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash)**
+   - **参考内容**：MIB2 社区维护与绿菜单自定义脚本扩展框架（`Run Custom Script` 安装入口与工具生态基础）。
+
+同时特别致谢 **Antigravity（AI 协作伙伴）**：在本项目的协议研究、QNX/ARM32 离线构建与仿真测试设计、音频与协议排障分析，以及文档梳理维护全过程中提供持续深度的技术协作。
+
+> 以上参考均仅限公开协议规范与工程架构思路调研；本仓库全部代码均为独立原创实现，未复制或直接引用任何第三方 GPLv3 源码。
 
 ---
 
