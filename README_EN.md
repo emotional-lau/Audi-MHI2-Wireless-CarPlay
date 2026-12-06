@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.md)
 
-This project investigates **pure-RAM native wireless Apple CarPlay** on the classic Audi **MHI2 (`MHI2_CN_AU37x_P0916` / MU0916, QNX 6.5 ARM32)** head unit—reusing the onboard Bluetooth, vehicle Wi‑Fi access point, and stock `libairplay.so (210.81)` without modifying OEM flash partitions, while preserving wired USB CarPlay.
+This project investigates **native wireless Apple CarPlay** on the classic Audi **MHI2 (`MHI2_CN_AU37x_P0916` / MU0916, QNX 6.5 ARM32)** head unit—reusing onboard Bluetooth, the vehicle Wi‑Fi access point, and stock `libairplay.so (210.81)`. Starting from pure-RAM research, the project has now evolved into a **minimal-footprint, 100% cleanly reversible cardless cold-boot auto-start** build while preserving OEM wired USB CarPlay and Bluetooth audio/telephony.
 
 > [!WARNING]
 > **Copyright & Anti-Commercialization Notice**
@@ -24,7 +24,7 @@ This project investigates **pure-RAM native wireless Apple CarPlay** on the clas
 
 ## 1. High-Level Architecture Concept
 
-Without altering OEM flash partitions, the approach focuses on pure-RAM runtime interposition and reuse of existing OEM infotainment subsystems:
+Evolving cleanly from zero-flash pure-RAM trials to the reversible cardless auto-start architecture, the design centers on low-footprint runtime interposition and reuse of existing OEM infotainment subsystems:
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
 
 ---
 
-## 2. Current Real-Vehicle Progress (2026-12-02)
+## 2. Current Real-Vehicle Progress (2026-12-06)
 
 - **Verified & working on real vehicle**:
   - Bluetooth iAP2 authentication and Wi‑Fi credential handover, CarPlay control session discovery, HAP pairing/verification, and `ChaCha20-Poly1305` encrypted control & event channels;
@@ -52,9 +52,12 @@ flowchart LR
   - **Audi Virtual Cockpit wireless album cover art (verified on real vehicle)**: Wireless artwork transfer bridging and upstream cluster module callback-rebind compatibility fixes are verified across 10+ consecutive track switches—every track's album cover updates live, remaining resilient across Siri voice handovers and screen toggles;
   - **Audi Virtual Cockpit wireless 3D turn-by-turn maneuver cards (RGI, verified on real vehicle)**: Wireless Route Guidance Indication (RGI) events and cluster maneuver card rendering verified across 20+ minute continuous navigation drives with hundreds of live updates near wired fluidity and clean reset on route cancel, concurrent with cluster map and zero-underrun audio;
   - **Audi Virtual Cockpit wireless telephony suite (Phases 1 & 2 verified on real vehicle)**: Full cluster phone integration covering recent calls list, cluster dial-out, incoming/outgoing/active call status popups, post-hangup refresh, bidirectional cluster call controls (mute/hold/resume/answer/hangup with instant response), and **automatic dynamic multi-timezone + DST synchronization** tracking live phone timezone changes;
-  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, bidirectional telephony with dynamic timezone sync, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, zero-underrun steady audio**, and `/ramdisk` steady at ~`29–34%`.
-- **Next-phase polish & remaining items (work in progress)**:
-  - **Daily auto-run mode & final boundary regression**: Trigger-free daily SD startup, log rotation, and full regression checks across Siri/mic uplink, telephony (including multi-call swap), wired USB CarPlay, and OEM Bluetooth audio.
+  - **Cardless cold-boot auto-start & ultra-low RAM footprint (Phase 1 verified on real vehicle)**: Transitioned to a minimal-footprint auto-start setup where wireless CarPlay and the full Virtual Cockpit extension stack launch automatically on cold boot with the SD card removed; includes real-time audio scheduling priority / initial prefill tuning and cold-boot headlight night-mode synchronization, drops `/ramdisk` steady-state usage from ~30% down to **`~2%`**, and supports 100% byte-accurate clean restoration back to OEM stock state;
+  - **Dedicated GEM Green Engineering Menu control page (verified on real vehicle)**: Built-in on-screen control console providing live subsystem diagnostics (including real-time `/ramdisk` capacity/usage and active service status), Wireless CarPlay vs. OEM Wired mode toggling (without disturbing No-SIM popup suppression), one-click sanitized log export to SD card, and pairing store backup & reset—each with clear running-state and completion prompts;
+  - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, bidirectional telephony with dynamic timezone sync, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, zero-underrun steady audio**, and `/ramdisk` down to **`~2%`** in cardless auto-start mode.
+- **Next-phase roadmap (work in progress)**:
+  - **Phase 2 — Multi-device support & generalization**: Removing single-device constraints to support multiple iPhones and generalized deployment across compatible MHI2 P0916 units;
+  - **Final boundary regression & documentation**: Comprehensive regression validation across Siri/mic uplink, multi-call handling, wired USB CarPlay, and OEM Bluetooth audio/telephony fallback, alongside ongoing public documentation updates.
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay`
 
