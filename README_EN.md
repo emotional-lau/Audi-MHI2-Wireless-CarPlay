@@ -38,7 +38,7 @@ flowchart LR
 
 ---
 
-## 2. Current Real-Vehicle Progress (2026-12-06)
+## 2. Current Real-Vehicle Progress (2026-12-07)
 
 - **Verified & working on real vehicle**:
   - Bluetooth iAP2 authentication and Wi‑Fi credential handover, CarPlay control session discovery, HAP pairing/verification, and `ChaCha20-Poly1305` encrypted control & event channels;
@@ -55,8 +55,12 @@ flowchart LR
   - **Cardless cold-boot auto-start & ultra-low RAM footprint (Phase 1 verified on real vehicle)**: Transitioned to a minimal-footprint auto-start setup where wireless CarPlay and the full Virtual Cockpit extension stack launch automatically on cold boot with the SD card removed; includes real-time audio scheduling priority / initial prefill tuning and cold-boot headlight night-mode synchronization, drops `/ramdisk` steady-state usage from ~30% down to **`~2%`**, and supports 100% byte-accurate clean restoration back to OEM stock state;
   - **Dedicated GEM Green Engineering Menu control page (verified on real vehicle)**: Built-in on-screen control console providing live subsystem diagnostics (including real-time `/ramdisk` capacity/usage and active service status), Wireless CarPlay vs. OEM Wired mode toggling (without disturbing No-SIM popup suppression), one-click sanitized log export to SD card, and pairing store backup & reset—each with clear running-state and completion prompts;
   - **Multi-drive stability confirmed**: Multi-drive full-load sessions concurrently running main screen, Virtual Cockpit cluster map, RGI maneuver cards, wireless Now Playing metadata & cover art, bidirectional telephony with dynamic timezone sync, signal bars, and 48 kHz audio completed with **0 new crashes, 0 errors, zero-underrun steady audio**, and `/ramdisk` down to **`~2%`** in cardless auto-start mode.
+  - **Phase 2 — Generalization & Multi-Device Bluetooth Support (Steps 2A–2C verified on real vehicle)**:
+    - **Dynamic onboard Wi‑Fi credential & AP-state discovery**: Dynamically resolves and cross-verifies head-unit Wi‑Fi credentials and AP activation state at runtime, eliminating manual password files while silently pausing when vehicle Wi‑Fi is turned off and auto-resuming when re-enabled;
+    - **Dynamic local Bluetooth identity & adaptive Wi‑Fi IE slot selection**: Dynamically reads the head-unit Bluetooth address and accessory identification metadata at runtime and selects a free Wi‑Fi Vendor IE slot automatically, eliminating per-vehicle static configuration files;
+    - **Multi-device Bluetooth compatibility**: Removes single-device whitelist constraints while retaining strict authenticated & encrypted ACL security gating, filtering out non-CarPlay peripherals, prioritizing the last connected iPhone with a 12 s grace window and persistent priority memory, and safely capturing sanitized live peer device names.
 - **Next-phase roadmap (work in progress)**:
-  - **Phase 2 — Multi-device support & generalization**: Removing single-device constraints to support multiple iPhones and generalized deployment across compatible MHI2 P0916 units;
+  - **Phase 2 wrap-up — Live device-name presentation & wired-USB priority yield**: Present the active wireless peer's sanitized device name on screen and yield gracefully to OEM wired USB CarPlay whenever a cable is plugged in (auto-resuming wireless on unplug);
   - **Final boundary regression & documentation**: Comprehensive regression validation across Siri/mic uplink, multi-call handling, wired USB CarPlay, and OEM Bluetooth audio/telephony fallback, alongside ongoing public documentation updates;
   - **Firmware check & future beta sign-up (hobby project, no ETA)**: Running a classic **Harman MHI2 (NVIDIA Tegra, `MHI2_*` train — not Qualcomm `MHI2Q_*`)** with factory Wi‑Fi (`uap0`), working OEM wired CarPlay, and M.I.B.? Drop your car and firmware train in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) — no files needed right now. No prebuilt binaries are hosted here; future test builds will be shared privately for free personal testing only.
 
