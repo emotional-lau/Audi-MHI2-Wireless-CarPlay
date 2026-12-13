@@ -1,3 +1,12 @@
+/*
+ * Standalone C cryptographic primitives for standard RFC algorithms:
+ * SHA-1, SHA-512, HMAC/HKDF-SHA-512, RFC 8439 ChaCha20-Poly1305,
+ * RFC 7748 X25519, RFC 8032 Ed25519, and RFC 5054 3072-bit SRP-6a.
+ *
+ * The GF(2^255 - 19) finite-field arithmetic (X25519 / Ed25519) and
+ * 26-bit limb Poly1305 structure follow public-domain implementations
+ * (TweetNaCl / poly1305-donna).
+ */
 #include "wcp_crypto.h"
 #include "qnx65_abi.h"
 

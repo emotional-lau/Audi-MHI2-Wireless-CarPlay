@@ -20,9 +20,11 @@ Copyright (c) 2026 @emotional-lau (GitHub: @emotional-lau / 微博・汽车之�
    - 集成至商业刷机工具箱、商业固件包、外置盒子/硬件产品中；
    - 任何以直接或间接营利为目的的分发、运营或商业宣传行为。
 
-4. 第三方库声明
+4. 第三方库与算法声明
    本公开展示仓库仅包含自研研究文档与独立无外部依赖的纯 C 密码学基础实现，
    未包含亦未直接分发任何第三方开源编解码库（如 libhelix-aac、libopus 等）。
+   其中 src/crypto/wcp_crypto.c 的 X25519/Ed25519 有限域运算及 Poly1305 结构
+   参考自公有领域（Public Domain）密码学算法实现（TweetNaCl / RFC 8439）。
 
 5. 原厂固件声明
    本仓库不包含任何奥迪（Audi）、大众集团（VAG）或哈曼（Harman）原厂二进制文件、
@@ -31,6 +33,12 @@ Copyright (c) 2026 @emotional-lau (GitHub: @emotional-lau / 微博・汽车之�
 6. 免责声明
    本仓库当前内容仅为非完全的阶段性研究源码，不提供任何形式的质量、完整性、可用性或
    适配性担保。因查阅、参考或自行实验相关代码引发的任何风险或损失均由使用者自行承担。
+
+7. 商标声明
+   文中提及的 Audi、Volkswagen Group、Virtual Cockpit、Apple、CarPlay、iPhone、
+   Siri、QNX、Harman、NVIDIA、Marvell 等名称及标识均为其各自权利人的商标或注册
+   商标。本项目为独立个人技术研究项目，与上述任何公司或组织无任何隶属、授权、认可或
+   赞助关系。
 
 ================================================================================
 English Copyright & Non-Commercial Notice
@@ -56,10 +64,13 @@ English Copyright & Non-Commercial Notice
      commercial dongle/hardware products;
    - Any redistribution or operation intended for direct or indirect profit.
 
-4. No Third-Party Code Included
+4. Third-Party Libraries & Public-Domain Algorithms
    This public showcase repository contains only research documentation and
    standalone, dependency-free C cryptographic primitives, and does not include
    or distribute any third-party codec libraries (such as libhelix-aac or libopus).
+   The X25519/Ed25519 finite-field arithmetic and Poly1305 structure in
+   src/crypto/wcp_crypto.c follow public-domain cryptographic algorithms
+   (TweetNaCl / RFC 8439).
 
 5. No OEM Binaries
    This repository does not contain any Audi, Volkswagen Group, or Harman OEM
@@ -69,3 +80,9 @@ English Copyright & Non-Commercial Notice
    This is an incomplete work-in-progress research snapshot provided "AS IS",
    without warranty of any kind, express or implied. Any risk arising from
    studying or experimenting with the code rests solely with the user.
+
+7. Trademarks
+   Audi, Volkswagen Group, Virtual Cockpit, Apple, CarPlay, iPhone, Siri, QNX,
+   Harman, NVIDIA, and Marvell are trademarks or registered trademarks of their
+   respective owners. This is an independent personal research project and is
+   not affiliated with, endorsed by, or sponsored by any of these companies.

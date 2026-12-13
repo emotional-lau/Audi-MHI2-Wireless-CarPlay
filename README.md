@@ -74,7 +74,7 @@ flowchart LR
 
 | 文件 / 入口 | 说明 |
 | :--- | :--- |
-| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | 纯 C 实现的通用密码学原语（SRP-6a、X25519、Ed25519、SHA-512、HKDF-SHA-512、ChaCha20-Poly1305） |
+| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | 纯 C 实现的通用密码学原语（SRP-6a、X25519、Ed25519、SHA-512、HKDF-SHA-512、ChaCha20-Poly1305；其中有限域运算与 Poly1305 结构参考公有领域实现 TweetNaCl / RFC 8439） |
 | `src/crypto/qnx65_abi.h` | QNX 6.5 基础数据结构与 POSIX/Socket 常量声明 |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)** | 中英双语技术实现文档（总体架构、蓝牙与 Wi‑Fi 交接、AirPlay 与音频、Virtual Cockpit、脱卡自启与无痕还原） |
 
@@ -100,3 +100,5 @@ flowchart LR
 同时特别致谢 **Antigravity（AI 协作伙伴）**：在本项目的协议研究、QNX/ARM32 离线构建与仿真测试设计、音频与协议架构打磨，以及文档梳理维护全过程中提供持续深度的技术协作。
 
 > 以上参考均仅限公开协议规范与工程架构思路调研；本仓库全部代码均为独立原创实现，未复制或直接引用任何第三方 GPLv3 源码。
+
+> **商标声明**：文中提及的 Audi、Volkswagen Group、Virtual Cockpit、Apple、CarPlay、iPhone、Siri、QNX、Harman、NVIDIA、Marvell 等均为其各自权利人的商标或注册商标；本项目为独立个人技术研究项目，与上述公司无任何隶属、授权或赞助关系。

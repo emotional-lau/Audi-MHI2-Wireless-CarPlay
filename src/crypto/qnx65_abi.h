@@ -32,7 +32,7 @@
 #define qnx_errno errno
 #else
 
-/* Verified QNX 6.5.0 ARM32 (Neutrino) constants from P0916 MU0916 ELF binaries. */
+/* QNX 6.5.0 ARM32 (Neutrino) POSIX/Socket ABI constants and prototypes. */
 #define QNX_RTLD_DEFAULT ((void *)(uintptr_t)-2)
 #define QNX_RTLD_NEXT ((void *)(uintptr_t)-3)
 

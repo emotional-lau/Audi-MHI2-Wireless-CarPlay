@@ -74,7 +74,7 @@ The code tree in this public showcase includes only standalone generic C cryptog
 
 | File / Resource | Description |
 | :--- | :--- |
-| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | Standalone C cryptographic primitives (SRP-6a, X25519, Ed25519, SHA-512, HKDF-SHA-512, ChaCha20-Poly1305) |
+| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | Standalone C cryptographic primitives (SRP-6a, X25519, Ed25519, SHA-512, HKDF-SHA-512, ChaCha20-Poly1305; field arithmetic and Poly1305 follow public-domain TweetNaCl / RFC 8439 algorithms) |
 | `src/crypto/qnx65_abi.h` | Generic QNX 6.5 base types and POSIX/Socket constant definitions |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** | Bilingual technical implementation docs (Architecture, BT & Wi‑Fi Handover, AirPlay & Audio, Virtual Cockpit, Cardless Auto-Start & Clean Restore) |
 
@@ -100,3 +100,5 @@ Research and protocol analysis referenced the following 6 open-source projects (
 Special thanks also go to **Antigravity (AI collaborator)** for continuous in-depth technical collaboration across protocol research, offline QNX/ARM32 build and emulation verification, audio/protocol architecture refinement, and documentation maintenance.
 
 > All references above are strictly limited to public protocol specifications and architectural research; all source code in this repository is independently developed from scratch (clean-room) with no third-party GPLv3 code copied or linked.
+
+> **Trademarks**: Audi, Volkswagen Group, Virtual Cockpit, Apple, CarPlay, iPhone, Siri, QNX, Harman, NVIDIA, and Marvell are trademarks or registered trademarks of their respective owners. This is an independent personal research project with no affiliation, endorsement, or sponsorship from any of these companies.

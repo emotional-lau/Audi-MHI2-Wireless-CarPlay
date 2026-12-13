@@ -64,7 +64,7 @@ int wcp_ed25519_verify(const uint8_t sig[WCP_ED25519_SIG_LEN],
                        const uint8_t *msg, size_t msg_len,
                        const uint8_t pk[WCP_ED25519_PK_LEN]);
 
-/* Apple HAP SRP-6a 3072-bit / SHA-512 matching HomeKitADK HAPMbedTLS.c */
+/* RFC 5054 3072-bit / SHA-512 SRP-6a for HAP */
 void wcp_srp_server_start(const uint8_t salt[WCP_SRP_SALT_LEN],
                           const uint8_t priv_b[32],
                           const uint8_t *user, size_t user_len,
