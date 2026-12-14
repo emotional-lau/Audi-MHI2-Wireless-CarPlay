@@ -39,7 +39,7 @@ flowchart LR
 
 ---
 
-## 2. Current Real-Vehicle Progress (2026-12-13)
+## 2. Current Real-Vehicle Progress (2026-12-14)
 
 - **Verified end-to-end on real vehicle (completed Dec 6–7, 2026)**:
   - **Cardless cold-boot auto-start & byte-exact restore**: Uses three minimal application-level wrappers and split isolated storage to auto-start wireless CarPlay without an SD card (`/ramdisk` steady-state usage down to **`~2%`**), protected by three anti-brick safeguards (including SWDL boot-mode bypass and removable-media emergency disable) and SHA-1 verified 100% byte-accurate restoration back to stock;
@@ -50,8 +50,10 @@ flowchart LR
   - **Long-drive stability verified**: Beyond multi-drive full-load sessions, completed a **3 h 23 m** continuous full-load drive test (center display + cluster map + RGI arrows + Now Playing & cover art + bidirectional telephony & dynamic timezone + signal bars + full audio) with zero disconnects;
   - **Full Audi Virtual Cockpit wireless suite**: Paired with `chefranov/mhi2-au37x-carplay >= v1.1.15` for cluster map projection, Now Playing metadata & 1 Hz smooth progress, live signal bars, album cover art, 3D turn-by-turn maneuver cards (RGI), recent calls/popups/cluster dialing/bidirectional call controls, and global dynamic timezone + DST synchronization.
 - **EU firmware assessment & final polish**:
-  - **EU `MHI2_ER_AU37x_P5089` (MU1326) feasibility**: An offline read-only feasibility assessment has been completed for EU `MHI2_ER_AU37x_P5089 (MU1326)`, confirming strong architectural parity with CN `P0916` (Tegra MHI2, `uap0`, and AirPlay `210.81` with highly reusable core logic); however, actual porting and on-car testing have not started yet, and support remains TBD (no ETA).
-  - **Ongoing final polish**: Completed in-place installer rollback & strict manifest hardening, Bluetooth shutdown async lifecycle & ARM32 strict-alignment hardening, and passed the latest on-car boot and full-feature regression (`/ramdisk 2%`, zero audio underruns, zero new core dumps); remaining polish focuses on receiver log size capping, manual-disconnect handling, real peer device name display in MMI, wired-USB priority yield (yielding automatically on USB plug-in and resuming wireless on unplug), and final boundary regression checks before release;
+  - **EU sibling firmware feasibility (not started, no ETA)**: Completed offline read-only feasibility assessments for EU **`MHI2_ER_AU37x_P5089` (MU1326)** and **`MHI2_ER_AUG22_K3346 / K3344` (MU1438)**—`P5089` exhibits high parity with CN `P0916` (pure offset-shift class), while `K3346 / K3344` share core binary parity and the same Tegra MHI2 / `uap0` / AirPlay `210.81` base on an earlier branch requiring additional System Integrator adaptation; porting and on-car testing have not started for either.
+  - **Ongoing final polish**:
+    - **Verified on real vehicle (2026-12-14)**: Completed in-place installer rollback & strict manifest hardening, Bluetooth shutdown async lifecycle & ARM32 strict-alignment hardening—passing **multi-cycle overnight deep-sleep cold-boot and 45-minute drive regressions** with zero new Bluetooth shutdown core dumps; verified bounded receiver log rotation (`512 KiB`) and 60 s high-frequency encrypted request rollup on-car (~**85%** log size reduction, `~61 KiB/h`, `/ramdisk ~2%`, zero audio underruns).
+    - **Offline ARM32 emulated (pending on-car verification)**: Manual-disconnect dial/discovery suppression, real peer device name display in MMI (`<Device Name> (WiFi)` with safe fallback and idle phone-switch refresh), and **wired-USB CarPlay priority yield** (yielding cleanly on CarPlay USB plug-in without resetting USB and automatically resuming wireless after unplug debounce while preserving pre-existing manual disconnect state).
   - **Community firmware survey (hobby project, no ETA)**: Running a classic **Harman MHI2 (NVIDIA Tegra, `MHI2_*` train — not Qualcomm `MHI2Q_*`)** with factory Wi‑Fi (`uap0`), working OEM wired CarPlay, and M.I.B.? Share your car model and full firmware `Train` string in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) (no file uploads needed).
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay` (`>= v1.1.15` recommended)
