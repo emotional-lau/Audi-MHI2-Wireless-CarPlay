@@ -1,25 +1,25 @@
-# Audi MHI2 CN P0916 原生无线 CarPlay 研究展示
+# Audi MHI2 CN P0916 原生无线 CarPlay（GPLv3 开源）
 
 [English](README_EN.md) | **简体中文**
 
 > [!WARNING]
-> **免责与自担风险声明 / 版权声明**
+> **免费开源防坑提示 & 刷写自担风险声明 / 开源协议**
 >
-> 本项目及文档仅供车载电子系统、QNX 架构及无线 CarPlay 协议的**个人学习与技术研究交流**。对车机系统进行任何修改、刷写、安装或卸载操作均存在固有风险（包括但不限于系统异常、功能失效、数据丢失或主机故障）。**作者（GitHub: `@emotional-lau` / 微博・汽车之家: `@emotional_lau`）不对任何因参考、使用、安装、刷写或卸载本项目内容所产生的直接或间接风险与损失承担任何责任。一旦您决定进行任何刷写或安装操作，即视为您已充分知晓并同意自行承担全部风险；操作前请务必通过 M.I.B. 完成原厂完整备份。**
->
-> 本项目全部原创研究成果、文档与代码版权均归作者 `@emotional-lau` 所有，保留一切权利。**严禁任何未经本人书面授权的商业化行为**（包括但不限于倒卖源码或二进制包、打包售卖、收费代安装/刷机、集成至商用工具箱或盈利性二次分发）。详见 [LICENSE](LICENSE)。
+> - **本项目完全免费开源（GPLv3），官方从未授权任何个人或商家收费售卖刷机包、卡包或代刷服务 —— 请勿花钱购买（Free & Open Source — Do not pay for this）！**
+> - 本项目及文档按 **GPLv3** “按原样（AS IS）”提供，仅供车载电子系统、QNX 架构及无线 CarPlay 协议研究与交流。对车机系统进行任何修改、刷写、安装或卸载操作均存在固有风险（包括但不限于系统异常、功能失效、数据丢失或主机故障）。**作者（GitHub: `@emotional-lau` / 微博・汽车之家: `@emotional_lau`）不对任何因参考、使用、安装、刷写或卸载本项目内容所产生的直接或间接风险与损失承担任何责任。一旦您决定进行任何刷写或安装操作，即视为您已充分知晓并同意自行承担全部风险；操作前请务必通过 M.I.B. 完成原厂完整备份。**
+> - 本项目原创源码及构建/安装脚本基于 **GNU General Public License v3.0 ([LICENSE](LICENSE))** 开源；第三方编解码与算法声明详见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
 ---
 
-本项目旨在探索奥迪经典 **MHI2（`MHI2_CN_AU37x_P0916` / MU0916，NVIDIA Tegra，QNX 6.5 ARM32）** 车机平台上，如何在复用车载蓝牙、车载 Wi‑Fi 热点（`uap0`）与原厂 `libairplay.so (210.81)` 的前提下实现原生无线 Apple CarPlay——目前已演进为**极小触点、按 SHA-1 逐字节还原原厂核心程序并清理全部自有文件与菜单项的脱卡冷启动开机自启形态**，并完整保留原厂有线 USB CarPlay 与蓝牙通话/音频通路。
+本项目在奥迪经典 **MHI2（`MHI2_CN_AU37x_P0916` / MU0916，NVIDIA Tegra，QNX 6.5 ARM32）** 车机平台上，复用车载蓝牙、车载 Wi‑Fi 热点（`uap0`）与原厂 `libairplay.so (210.81)` 实现原生无线 Apple CarPlay——支持**极小触点、按 SHA-1 逐字节还原原厂核心程序并清理全部自有文件与菜单项的脱卡冷启动开机自启形态**，完整保留原厂有线 USB CarPlay 与蓝牙通话/音频通路。
 
 > [!IMPORTANT]
-> **当前进度、Wiki 技术路径文档与 Release 状态说明**
+> **当前进度、Wiki 技术路径文档与开源/发布说明**
 >
 > - **完整技术实现路径已上线 GitHub Wiki**：包含系统架构、蓝牙多机交接、AirPlay `210.81` 运行时扩展、全路音频、Virtual Cockpit 全套件适配与脱卡自启与原厂还原机制 —— 👉 **[点击查看中文技术实现 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)**（[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)）。
-> - **实车验证已完成**：本项目已于 **2026 年 12 月 6–7 日**完成整体功能、脱卡冷启动自启、Virtual Cockpit 仪表全套件与多设备通用化的完整实车测试（含 **3 小时 23 分**连续高负载长测），并于 **2026 年 12 月 16 日**完成**零原厂二进制车机端现场补丁安装器**与独立 MFi 组件的自车闭环实测。
-> - **Release 状态**：**下一次更新即发布适用国行 `MHI2_CN_AU37x_P0916` 的首个公开 Pre-release**（当前仅剩最后一项第三方音频编解码许可合规收尾与打包终检）。**本预发布版本仅适配国行 `MHI2_CN_AU37x_P0916`，其余固件适配计划未定（无 ETA）。**
-> - **公开仓库代码边界**：为防止商业倒卖与复刻包装，本公开仓库当前仅提供通用无固件依赖的纯 C 密码学基础库（`src/crypto/`）与架构文档；核心运行时实现与构建工具链仍在私有仓库打磨中。安装包遵循**零原厂二进制分发**原则，在车机端核验原厂 SHA-1 后现场合成（已完成自车闭环验证）。
+> - **实车验证已完成**：本项目已于 **2026 年 12 月 6–7 日**完成整体功能、脱卡冷启动自启、Virtual Cockpit 仪表全套件与多设备通用化的完整实车测试（含 **3 小时 23 分**连续高负载长测），并于 **2026 年 12 月 16 日**完成**零原厂二进制车机端现场补丁安装器**、独立 MFi 组件及 **`FAAD2 2.11.4`（GPLv2+ 纯 C 定点 AAC-LC）替换**的实车全闭环验证。
+> - **GPLv3 完整源码现已公开，下一步发布 `v0.1.0-beta.1`**：本仓库现已包含全部原生 C/ASM 扩展源码、GEM 控制菜单与安装脚本、第三方合规组件（`FAAD2` + `libopus`）及完整离线构建/ARM32 Unicorn 回归测试套件；紧接着将发布仅锁国行 `MHI2_CN_AU37x_P0916` 原厂 SHA-1 的首个公开 Pre-release **`v0.1.0-beta.1`**。
+> - **维护边界**：作者本人仅维护国行 **`MHI2_CN_AU37x_P0916`**；**其余经典 MHI2 固件适配计划未定（无 ETA），欢迎社区开发者 Fork 或提交 PR 共同适配！** 安装包严格遵循**零原厂二进制分发**原则，全部补丁均在车机端核验原厂 SHA-1 后现场合成。
 
 ---
 
@@ -54,8 +54,8 @@ flowchart LR
   - **最新收尾与发包前进展**：
     - **已实车验收（2026-12-14）**：完成安装器原地升级事务回滚与清单强校验加固、蓝牙停机异步资源生命周期收口与 ARM32 严格对齐加固，并通过**多轮整夜休眠冷启与 45 分钟连续行驶回归**（零新增蓝牙停机核心转储）；完成接收端内存日志 `512 KiB` 容量轮转与 60 秒高频加密请求汇总降噪实车验证（日志体积缩减约 **85%**、稳态增速约 **`~61 KiB/h`**、`/ramdisk` 占用 **`~2%`**、全路音频零欠载）；
     - **已实车验收（2026-12-15）**：完成 MMI 连接管理器真实 UTF-8 设备名称显示（`<设备名> (WiFi)`，冷启首次插入直达、缺失回落 `Wireless CarPlay` 并支持空闲换机自动刷新）、主动断开与被动断连状态边界重构（连接管理器取消勾选后零抢连、重新勾选秒连恢复，被动断连保留自动恢复），以及 **USB 有线 CarPlay 优先避让**（无线运行中插线无复位主动让位给原厂有线，拔线防抖冷却后自动恢复无线并保留插线前原有手动断开状态），实车全程 `/ramdisk ~2%`、零新增核心转储、稳态全路音频零欠载；至此国行 `P0916` 全部规划核心无线功能与稳定性收尾均已实车通过；
-    - **已实车验收（2026-12-16）**：完成**零原厂二进制车机端现场补丁安装引擎**与纯原创独立 MFi 辅助组件的本地构建、离线仿真及自车闭环实测——完整通过原地升级、USB 有线插拔切换、按 SHA-1 还原三份原厂程序并移除自有目录与 GEM 菜单、纯原厂态初装与拔卡冷启直连，以及独立预发布候选包预检与原地升级（整包约 **~797 KB**、零原厂二进制、`/ramdisk ~2%`、零新增核心转储）；
-    - **下一次更新即发布首个公开 Pre-release（仅适配国行 `MHI2_CN_AU37x_P0916`）**：当前正在进行发包前最后的第三方音频编解码许可合规收尾、第三方版权声明补齐与自动化打包终检；完成后下一次更新即正式发布仅锁国行 `P0916` 原厂 SHA-1 的首个公开 `Pre-release`。
+    - **已实车验收（2026-12-16）**：完成**零原厂二进制车机端现场补丁安装引擎**、纯原创独立 MFi 辅助组件、**`FAAD2 2.11.4`（GPLv2+ 纯 C 定点 AAC-LC）解码替换**，以及 GEM 日志导出增补 `certprep.log` 的本地构建、离线仿真及自车闭环实测——完整通过原地升级、USB 有线插拔切换、按 SHA-1 还原三份原厂程序并移除自有目录与 GEM 菜单、纯原厂态初装与拔卡冷启直连，以及 48 kHz AAC 实车播放零欠载复核（整包约 **~804 KB**、零原厂二进制、`/ramdisk ~2%`、零新增核心转储）；
+    - **下一步发布 `v0.1.0-beta.1`（仅适配国行 `MHI2_CN_AU37x_P0916`）**：已完成 GPLv3 开源合规代码迁入与全量防泄露/字节等价复现验证，下一步即执行多门禁打包检查并正式发布首个公开 Pre-release **`v0.1.0-beta.1`**。
   - **社区固件摸底（无 ETA，个人业余项目）**：如果你使用的是配备原厂车载 Wi‑Fi（`uap0`）、原厂有线 CarPlay 及 M.I.B. 的经典 **Harman MHI2（NVIDIA Tegra，`MHI2_*` 固件，不含高通 `MHI2Q_*`）**，欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 回复登记你的车型与完整 `Train` 版本号（暂无需上传任何文件）。
 
 ### 附：与 `chefranov/mhi2-au37x-carplay`（建议 `>= v1.1.15`）仪表项目的无线适配进度
@@ -72,15 +72,49 @@ flowchart LR
 
 ---
 
-## 三、本公开仓库目录说明
+## 三、仓库目录结构与离线构建 / 测试指引
 
-本公开仓库代码区仅保留通用 C 密码学基础实现与 QNX 基础 ABI 类型头（共 3 个文件），**无任何目标固件偏移或车机进程 Hook 代码**；完整技术实现路径请查阅 **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)**：
+本仓库**不包含任何奥迪/大众/哈曼原厂二进制、固件镜像或 QNX 专有 SDK 库**；仅包含全部开源实现源码、安装/控制脚本、离线审计工具与测试套件：
 
-| 文件 / 入口 | 说明 |
+| 目录 / 文件 | 说明 |
 | :--- | :--- |
-| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | 纯 C 实现的通用密码学原语（SRP-6a、X25519、Ed25519、SHA-512、HKDF-SHA-512、ChaCha20-Poly1305；其中有限域运算与 Poly1305 结构参考公有领域实现 TweetNaCl / RFC 8439） |
-| `src/crypto/qnx65_abi.h` | QNX 6.5 基础数据结构与 POSIX/Socket 常量声明 |
+| `native/` | 全部原生 C / ARM32 汇编扩展源码（`btstack` 蓝牙生命周期与 iAP2 交接、`smartphone_integrator` 无线挂接与有线避让、`libp0916_wcp_hook.so` AirPlay `210.81` / HAP / 音频 / 副屏 / VC 总线、`wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch` 独立 QNX 工具） |
+| `native/third_party/` | 第三方开源音频编解码器：`faad2/`（FAAD2 `2.11.4` AAC-LC 定点解码子集，GPL-2.0-or-later）与 `opus/`（libopus `1.5.x`，BSD-3-Clause） |
+| `mib/wcp-installer/` | M.I.B. 入口 `custom.sh`、原子化现场补丁安装器 `wcp_installer.sh`、3 业务薄 Wrapper、运行时守护脚本及 GEM 绿菜单控制页（`y_p0916_wcp.esd` + 5 个菜单脚本） |
+| `tools/` | QNX ARM32 交叉构建脚本（`build_*.py`）、离线原厂 ELF/EFS 只读审计工具（`verify.py` / `p0916_*.py`）、安装器打包器（`stage_wcp_installer.py`）、主机单测与 Unicorn ARM32 回归套件（`test_*.py`）及纯数学合成音频测试夹具（`tools/fixtures/`） |
+| `LICENSE` / `THIRD_PARTY_NOTICES.txt` | GNU GPLv3 完整许可证全文，以及第三方开源组件版权、专利与商标声明 |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)** | 中英双语技术实现文档（总体架构、蓝牙与 Wi‑Fi 交接、AirPlay 与音频、Virtual Cockpit、脱卡自启与原厂还原） |
+
+### 离线从源码复现构建与验证（外部依赖）
+
+开发者从源码复现构建或运行全部离线回归时，需自行准备以下外部本地环境（均通过环境变量或 CLI 参数传入，仓库内不含任何本机绝对路径）：
+
+- **`Zig 0.14.1`**（通过 `P0916_ZIG` / `ZIG` 或 `--zig` 指定）：交叉编译 QNX ARM32 ELF 与主机单元测试 DLL；
+- **用户自备份的原厂 P0916 文件**（通过 `P0916_APPIMG` 指定含 `eso/bin/apps` 与 `eso/lib/libairplay.so` 的 M.I.B. 应用目录；可选 `P0916_MMX_FS0` 指定 `MU0916-MMX_fs0.bin`）；
+- **QNX 6.5 ARM32 链接底座**（通过 `P0916_QNX_SDK` 或 `--sdk-lib` 指定，仅构建独立工具 `wcp_wifi_cfg`/`mfi_cert`/`mfi_signer`/`wcp_patch` 时需要 `crt*.o`、`libc.so.3` 与头文件）；
+- **Python 3.12 + Unicorn (`pip install unicorn` 或设置 `PYTHONPATH`)** + **POSIX `sh`**（用于运行 ARM32 严格对齐 `SCTLR.A=1` 仿真与安装器模拟根目录回归）。
+
+```sh
+# 1. 构建 libp0916_wcp_hook.so 与独立 QNX 工具（输出至 WCP_BUILD_DIR 或 local/）
+python3 tools/build_wcp_hook_so.py
+python3 tools/build_wcp_wifi_cfg.py
+python3 tools/build_wcp_mfi_tools.py
+
+# 2. 基于原厂 appimg 审计锚点并合成候选与 WCPATCH1 增量补丁
+python3 tools/verify.py "$P0916_APPIMG"
+python3 tools/build_btstack_probe.py "$P0916_APPIMG/eso/bin/apps/btstack" --zig "$P0916_ZIG" --iap2-carplay-start-trial --out local/btstack.patched
+python3 tools/build_si_wireless_candidate.py "$P0916_APPIMG/eso/bin/apps/smartphone_integrator" --out local/smartphone_integrator.patched
+python3 tools/build_cm_nosim_candidate.py "$P0916_APPIMG/eso/bin/apps/connectionmanager" --out local/connectionmanager.patched
+python3 tools/build_wcp_patch.py "$P0916_APPIMG"
+
+# 3. 暂存安装包并运行核心离线测试
+python3 tools/stage_wcp_installer.py --out dist/wcp_p0916
+python3 tools/test_wcp_audio_relay.py
+python3 tools/test_wcp_crypto_and_pairing.py
+python3 tools/test_wcp_iap_channel.py
+python3 tools/test_wcp_patch.py "$P0916_APPIMG"
+python3 tools/test_wcp_installer_offline.py "$P0916_APPIMG"
+```
 
 ---
 
@@ -103,6 +137,6 @@ flowchart LR
 
 同时特别致谢 **Antigravity（AI 协作伙伴）**：在本项目的协议研究、QNX/ARM32 离线构建与仿真测试设计、音频与协议架构打磨，以及文档梳理维护全过程中提供持续深度的技术协作。
 
-> 以上参考均仅限公开协议规范与工程架构思路调研；本仓库全部代码均为独立原创实现，未复制或直接引用任何第三方 GPLv3 源码。
+> 以上参考均仅限公开协议规范与工程架构思路调研；本项目全部原创代码均为洁净室（clean-room）独立开发，所包含的第三方开源代码仅限于 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 中明确声明的 `FAAD2`（GPL-2.0-or-later）与 `libopus`（BSD-3-Clause）。
 
 > **商标声明**：文中提及的 Audi、Volkswagen Group、Virtual Cockpit、Apple、CarPlay、iPhone、Siri、QNX、Harman、NVIDIA、Marvell 等均为其各自权利人的商标或注册商标；本项目为独立个人技术研究项目，与上述公司无任何隶属、授权或赞助关系。

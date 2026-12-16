@@ -1,0 +1,157 @@
+================================================================================
+THIRD-PARTY NOTICES AND LICENSE ATTRIBUTION
+Audi MHI2 CN P0916 Native Wireless CarPlay
+================================================================================
+
+1. Project License & Free Open-Source Notice
+--------------------------------------------------------------------------------
+Original source code, scripts, and installer definitions in this project are
+Copyright (c) 2026 @emotional-lau (GitHub: @emotional-lau).
+
+This project is Free & Open Source Software licensed under the GNU General
+Public License v3.0 (GPLv3). See the accompanying `LICENSE` file for the full
+license text.
+
+- Official repository:
+  https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay
+- Free & Open Source (GPLv3) — Do not pay for this.
+  Official source code and releases are distributed free of charge.
+
+DISCLAIMER / ASSUMPTION OF RISK:
+This software is provided "AS IS", without warranty of any kind, express or
+implied, including but not limited to merchantability, fitness for a particular
+purpose, and non-infringement. Any modification, patching, installation, or
+uninstallation on a vehicle head unit is performed strictly at your own risk.
+Always create a full OEM backup (via M.I.B.) before modifying your unit.
+
+--------------------------------------------------------------------------------
+2. FAAD2 (2.11.4) — AAC-LC Fixed-Point Decoder (`native/third_party/faad2/`)
+--------------------------------------------------------------------------------
+- License: GNU General Public License v2.0 or later (GPL-2.0-or-later),
+  combined and redistributed as part of this project under GPLv3.
+- Upstream: https://github.com/knik0/faad2/releases/tag/2.11.4
+  - Commit: e8e76f0a44db45aed773a3f62fe35a63c867a738
+  - Source archive:
+    https://codeload.github.com/knik0/faad2/tar.gz/refs/tags/2.11.4
+  - Archive SHA-256:
+    ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43
+- Copyright & GPLv2 Section 2(c) Notice:
+  Copyright (C) 2003-2005 M. Bakker, Nero AG, http://www.nero.com
+  Code from FAAD2 is copyright (c) Nero AG, www.nero.com
+- Local Modifications (2026-12-16):
+  - Embedded build (`tools/build_wcp_hook_so.py`) selects 18 `libfaad/` AAC-LC
+    decoder translation units and headers with `-DFIXED_POINT=1`,
+    `-DLC_ONLY_DECODER=1`, `-DDISABLE_SBR=1`, and `-DFAAD_EMBEDDED=1`, omitting
+    the frontend, containers, DRM, SBR, PS, and non-LC profiles.
+  - `native/third_party/faad2/include/neaacdec.h`: leaves `NEAACDECAPI` empty
+    for the embedded shared-object build (ARM build uses hidden visibility and
+    linker export map `native/wcp_hook.exports.map`; Windows test DLL build
+    retains original structure packing).
+  - `native/third_party/faad2/libfaad/fixed.h`: selects the portable
+    fixed-point C path on ARM in this build.
+- Patent Notice (from upstream FAAD2 README):
+  Please note that the use of this software may require the payment of patent
+  royalties. You need to consider this issue before you start building
+  derivative works. Neither the upstream authors nor this project warrant or
+  indemnify you in any way for patent royalties.
+- Full upstream license and documentation files:
+  - `native/third_party/faad2/COPYING`
+  - `native/third_party/faad2/README`
+  - `native/third_party/faad2/UPSTREAM.md`
+
+--------------------------------------------------------------------------------
+3. libopus (Opus 1.5.x) — Fixed-Point Voice Codec (`native/third_party/opus/`)
+--------------------------------------------------------------------------------
+- License: BSD-3-Clause with IETF royalty-free patent licenses.
+- Full verbatim text of `native/third_party/opus/COPYING`:
+
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
+
+--------------------------------------------------------------------------------
+4. Public-Domain Cryptographic Algorithms (`native/wcp_crypto.c`)
+--------------------------------------------------------------------------------
+`native/wcp_crypto.c` implements standard RFC cryptographic primitives
+(SHA-1, SHA-512, HMAC/HKDF-SHA-512, RFC 8439 ChaCha20-Poly1305,
+RFC 7748 X25519, RFC 8032 Ed25519, and RFC 5054 3072-bit SRP-6a).
+Its GF(2^255 - 19) finite-field arithmetic and 26-bit limb Poly1305
+implementation structure follow public-domain cryptographic algorithms
+(TweetNaCl, poly1305-donna, and RFC 8439).
+
+--------------------------------------------------------------------------------
+5. No Bundled OEM / Third-Party Binaries & Synthetic Test Fixture
+--------------------------------------------------------------------------------
+- Neither this source repository nor its release archives contain or
+  redistribute any Audi, Volkswagen Group, or Harman OEM binaries, firmware
+  images, QNX SDK runtime libraries, or third-party Virtual Cockpit binaries.
+- Release packages ship zero OEM binaries and apply verified local deltas
+  on-device (`wcp_patch`) after checking stock OEM binary SHA-1 hashes.
+  At runtime on the head unit, the compiled components link dynamically only
+  against pre-existing system and head-unit libraries already present on QNX.
+- `tools/fixtures/aac_lc_48k_stereo.adts`
+  (SHA-256: a402afe8d13f5e2bf1d8117fb7e44b4fc44c0ddbee7da7cf4a1c2fb69b8fa9a2)
+  is a purely synthesized dual-tone test signal (440 Hz / 1000 Hz sine waves
+  generated with FFmpeg 7.1) containing zero recorded or copyrighted audio.
+
+--------------------------------------------------------------------------------
+6. Trademarks, Non-Affiliation & Clean-Room Research Attribution
+--------------------------------------------------------------------------------
+Audi, Volkswagen Group, Virtual Cockpit, Apple, CarPlay, iPhone, Siri, QNX,
+Harman, NVIDIA, and Marvell are trademarks or registered trademarks of their
+respective owners. This is an independent personal open-source research project
+and is not affiliated with, endorsed by, or sponsored by any of these companies.
+
+Research and protocol analysis referenced public engineering concepts from:
+- joeyQuery/MHI2-wirelessCarPlay
+- korhojoa/mib2-extenders
+- luka-dev/mib2q-carplay-rgi
+- congobg/MHI2Q_WiFi_CarPlay
+- chefranov/mhi2-au37x-carplay
+- Mr-MIBonk/M.I.B._More-Incredible-Bash
+as well as technical collaboration with Antigravity (AI collaborator).
+
+All first-party project code was developed independently (clean-room); the only
+third-party code incorporated into this project is FAAD2 and libopus as
+explicitly declared in Sections 2 and 3 above.

@@ -1,0 +1,32 @@
+#!/bin/sh
+LC_ALL=C
+PATH=/proc/boot:/bin:/sbin:/usr/bin:/usr/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin
+if [ -n "${WCP_TEST_PATH:-}" ]; then
+    PATH="$WCP_TEST_PATH:$PATH"
+fi
+export LC_ALL PATH
+
+WCP_ROOT=${WCP_ROOT:-}
+echo '=== P0916 Native Wireless CarPlay - Disable ==='
+echo 'Running: writing disabled flag ...'
+ota_base="${WCP_ROOT}/mnt/ota/p0916_wcp"
+mkdir -p "$ota_base" 2>/dev/null || {
+    echo 'P0916 ERROR: /mnt/ota/p0916_wcp unavailable.'
+    echo '----------------------------------------'
+    echo '[FAILED] Operation failed. Press BACK to exit.'
+    exit 1
+}
+echo 'disabled_by_gem' > "$ota_base/disabled.tmp" 2>/dev/null && mv -f "$ota_base/disabled.tmp" "$ota_base/disabled" 2>/dev/null || {
+    rm -f "$ota_base/disabled.tmp" 2>/dev/null
+    echo 'P0916 ERROR: failed to write disabled marker.'
+    echo '----------------------------------------'
+    echo '[FAILED] Operation failed. Press BACK to exit.'
+    exit 1
+}
+echo 'Running: syncing filesystem ...'
+sync >/dev/null 2>&1 || :
+echo 'Result : Wireless CarPlay: DISABLED / Stock Wired Mode (reboot MMI to take effect).'
+echo 'Note   : Anti-SIM popup patch is NOT affected.'
+echo '----------------------------------------'
+echo '[DONE] Operation finished. Press BACK to exit.'
+exit 0

@@ -6,14 +6,14 @@
 *.bin
 *.elf
 *.a
+*.wcpatch
 *.zip
 *.tar.gz
 
-# Local working directories, third-party codecs & caches
+# Local working directories & caches
 local/
 dist/
 build/
-third_party/
 __pycache__/
 *.pyc
 

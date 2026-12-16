@@ -1,0 +1,28 @@
+{
+    global:
+        HTTPServerCreate;
+        HTTPServerSetDispatchQueue;
+        HTTPMessageReadMessage;
+        SocketWriteData;
+        AirPlayGetFeatures;
+        TXTRecordSetValue;
+        AirPlayCopyServerInfo;
+        AirPlayReceiverSessionSetup;
+        AirPlayReceiverSessionTearDown;
+        AirPlayReceiverSessionSetNightMode;
+        HTTPClientCreateWithSocket;
+        AirPlayReceiverSessionScreen_SetSecurityInfo;
+        AirPlayReceiverSessionScreen_ProcessFrames;
+        SocketRecvFrom;
+        sendto;
+        close;
+        _ZnwjRKSt9nothrow_t;
+        _ZdlPv;
+        CFObjectSetPropertyCString;
+        _ZN4util20SharedPtrDefaultBaseaSERKS0_;
+        bind;
+        DNSServiceRegister;
+        RTPJitterBufferInit;
+    local:
+        *;
+};

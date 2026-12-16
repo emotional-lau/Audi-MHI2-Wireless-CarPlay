@@ -1,13 +1,13 @@
-# Audi MHI2 CN P0916 Native Wireless CarPlay Research Showcase
+# Audi MHI2 CN P0916 Native Wireless CarPlay (GPLv3 Open Source)
 
 **English** | [简体中文](README.md)
 
 > [!WARNING]
-> **Disclaimer & Assumption of Risk / Copyright Notice**
+> **Free & Open Source Notice / Disclaimer & Assumption of Risk**
 >
-> This repository and its documentation are provided strictly for **personal, non-commercial technical study and research** into automotive QNX systems and wireless CarPlay protocols, "AS IS" without warranty of any kind. Any modification, flashing, installation, or uninstallation on a vehicle head unit carries inherent risk (including system instability, feature malfunction, data loss, or head-unit damage). **The author (GitHub: `@emotional-lau` / Weibo & Autohome: `@emotional_lau`) assumes zero liability for any direct or indirect risk, damage, or loss resulting from referencing, using, installing, flashing, or uninstalling any part of this project. By proceeding with any flashing or installation, you acknowledge and agree that you do so entirely at your own risk; always create a full OEM backup via M.I.B. beforehand.**
->
-> All copyrights to the original research notes, documentation, and source code in this repository belong exclusively to `@emotional-lau`, All Rights Reserved. **Unauthorized commercialization of any kind is strictly prohibited** (including reselling source code or builds, paid installation/flashing services, commercial bundling, or for-profit redistribution). See [LICENSE](LICENSE).
+> - **This project is 100% Free & Open Source Software (GPLv3). The author has never authorized any paid firmware pack, SD card bundle, or paid flashing service — Do not pay for this!**
+> - This repository and its documentation are provided under **GNU GPLv3** "AS IS", without warranty of any kind, for personal technical study and research into automotive QNX systems and wireless CarPlay protocols. Any modification, flashing, installation, or uninstallation on a vehicle head unit carries inherent risk (including system instability, feature malfunction, data loss, or head-unit damage). **The author (GitHub: `@emotional-lau` / Weibo & Autohome: `@emotional_lau`) assumes zero liability for any direct or indirect risk, damage, or loss resulting from referencing, using, installing, flashing, or uninstalling any part of this project. By proceeding with any flashing or installation, you acknowledge and agree that you do so entirely at your own risk; always create a full OEM backup via M.I.B. beforehand.**
+> - Original source code, build tools, and installer scripts are licensed under the **GNU General Public License v3.0 ([LICENSE](LICENSE))**; third-party codec and algorithm attributions are documented in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ---
 
@@ -17,9 +17,9 @@ This project implements **native wireless Apple CarPlay** on the classic Audi **
 > **Current Status, Technical Wiki & Release Notice**
 >
 > - **Full Technical Implementation Wiki Live**: Architecture, multi-device Bluetooth & Wi‑Fi handover, AirPlay `210.81` runtime extension, separated wireless audio, full Virtual Cockpit integration, and cardless auto-start / OEM stock restore are documented in 👉 **[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** ([中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)).
-> - **End-to-End Real-Vehicle Testing Completed**: Overall core features, cardless cold-boot auto-start, the full Virtual Cockpit extension suite, and multi-device generalization passed real-vehicle testing on **December 6–7, 2026** (followed by a **3 h 23 m** continuous full-load drive test), and the **zero-OEM-binary on-device patching installer** with standalone MFi helpers completed full on-car verification on **December 16, 2026**.
-> - **Release Status**: **The next update will publish the first public `Pre-release` for CN `MHI2_CN_AU37x_P0916`** (only final third-party audio codec license compliance and release packaging checks remain). **This upcoming pre-release only targets CN `MHI2_CN_AU37x_P0916`; adaptation for other firmwares is TBD (no ETA).**
-> - **Public Repository Scope**: To prevent commercial cloning and unauthorized reselling, this public repository currently hosts only standalone firmware-independent C cryptographic primitives (`src/crypto/`) and documentation while runtime implementations remain in a private repository. Release packages distribute **zero OEM binaries**, using local on-device patching verified against stock hashes (already verified end-to-end on real vehicle).
+> - **End-to-End Real-Vehicle Testing Completed**: Overall core features, cardless cold-boot auto-start, the full Virtual Cockpit extension suite, and multi-device generalization passed real-vehicle testing on **December 6–7, 2026** (followed by a **3 h 23 m** continuous full-load drive test), and the **zero-OEM-binary on-device patching installer**, standalone MFi helpers, and **`FAAD2 2.11.4` (`GPL-2.0-or-later` pure-C fixed-point AAC-LC) replacement** completed full closed-loop on-car verification on **December 16, 2026**.
+> - **Full GPLv3 Source Now Public — `v0.1.0-beta.1` Pre-release Next**: This repository now hosts the complete native C/ASM extension source tree, GEM control menu & installer scripts, compliant third-party codecs (`FAAD2` + `libopus`), and full offline build/ARM32 Unicorn test suites; the first public pre-release **`v0.1.0-beta.1`** (strictly locked to CN `MHI2_CN_AU37x_P0916` stock SHA-1 hashes) will follow next.
+> - **Maintenance Scope**: The maintainer only supports CN **`MHI2_CN_AU37x_P0916`**; **adaptation for other classic MHI2 firmwares has no ETA—community Forks and PRs are welcome!** Release packages distribute **zero OEM binaries**, applying verified local deltas on-device against stock hashes.
 
 ---
 
@@ -54,8 +54,8 @@ flowchart LR
   - **Latest polish & pre-release status**:
     - **Verified on real vehicle (2026-12-14)**: Completed in-place installer rollback & strict manifest hardening, Bluetooth shutdown async lifecycle & ARM32 strict-alignment hardening—passing **multi-cycle overnight deep-sleep cold-boot and 45-minute drive regressions** with zero new Bluetooth shutdown core dumps; verified bounded receiver log rotation (`512 KiB`) and 60 s high-frequency encrypted request rollup on-car (~**85%** log size reduction, `~61 KiB/h`, `/ramdisk ~2%`, zero audio underruns).
     - **Verified on real vehicle (2026-12-15)**: Completed real UTF-8 peer device naming in MMI Connection Manager (`<Device Name> (WiFi)` directly on cold-boot insertion, safe fallback to `Wireless CarPlay`, and idle phone-switch refresh), active vs. passive disconnect separation (unchecking in MMI stays disconnected with instant reconnect on re-check while unexpected drops retain automatic recovery), and **wired-USB CarPlay priority yield** (cleanly yielding to OEM wired CarPlay on plug-in without USB reset and resuming wireless after unplug debounce while preserving pre-existing manual disconnect state)—verified at `/ramdisk ~2%`, zero new core dumps, and zero steady-state audio underruns. All planned CN `P0916` core wireless features and stability refinements are now verified on real hardware.
-    - **Verified on real vehicle (2026-12-16)**: Completed local builds, offline emulation, and full closed-loop on-car verification of the **zero-OEM-binary on-device patcher installer** and standalone original MFi helper binaries—passing in-place upgrade, wired USB switchover, SHA-1 verified byte-exact restoration of all three OEM binaries with owned-directory and GEM cleanup, fresh install from stock with cardless cold-boot auto-start, and standalone pre-release candidate pre-check & in-place upgrade (~**797 KB** package, zero OEM binaries, `/ramdisk ~2%`, zero new core dumps).
-    - **First public Pre-release coming in the next update (CN `MHI2_CN_AU37x_P0916` only)**: Currently wrapping up final third-party audio codec license compliance, third-party notices, and automated release verification checks. Once complete, the **next update** will publish the first public `Pre-release` strictly locked to CN `P0916` stock SHA-1 hashes.
+    - **Verified on real vehicle (2026-12-16)**: Completed local builds, offline emulation, and full closed-loop on-car verification of the **zero-OEM-binary on-device patcher installer**, standalone original MFi helper binaries, **`FAAD2 2.11.4` (`GPL-2.0-or-later` pure-C fixed-point AAC-LC) decoder replacement**, and `certprep.log` export—passing in-place upgrade, wired USB switchover, SHA-1 verified byte-exact restoration of all three OEM binaries with owned-directory and GEM cleanup, fresh install from stock with cardless cold-boot auto-start, and 48 kHz AAC zero-underrun playback verification (~**804 KB** package, zero OEM binaries, `/ramdisk ~2%`, zero new core dumps).
+    - **`v0.1.0-beta.1` Pre-release coming next (CN `MHI2_CN_AU37x_P0916` only)**: GPLv3 open-source code migration and byte-exact build/leak verification are complete; multi-gate release packaging for **`v0.1.0-beta.1`** (strictly locked to CN `P0916` stock SHA-1 hashes) follows next.
   - **Community firmware survey (hobby project, no ETA)**: Running a classic **Harman MHI2 (NVIDIA Tegra, `MHI2_*` train — not Qualcomm `MHI2Q_*`)** with factory Wi‑Fi (`uap0`), working OEM wired CarPlay, and M.I.B.? Share your car model and full firmware `Train` string in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) (no file uploads needed).
 
 ### Compatibility Progress with `chefranov/mhi2-au37x-carplay` (`>= v1.1.15` recommended)
@@ -72,15 +72,49 @@ flowchart LR
 
 ---
 
-## 3. Public Directory & Documentation Contents
+## 3. Repository Layout & Offline Build / Verification Guide
 
-The code tree in this public showcase includes only standalone generic C cryptographic primitives and QNX base ABI type headers (3 source files), containing **no target firmware offsets or head-unit Hook implementations**; full technical implementation details are hosted in the **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)**:
+This repository contains **zero Audi, Volkswagen Group, or Harman OEM binaries, firmware images, or QNX proprietary SDK libraries**; it hosts the complete open-source implementation, installer/GEM scripts, offline audit tools, and regression test suites:
 
-| File / Resource | Description |
+| Path / Resource | Description |
 | :--- | :--- |
-| `src/crypto/wcp_crypto.h` / `wcp_crypto.c` | Standalone C cryptographic primitives (SRP-6a, X25519, Ed25519, SHA-512, HKDF-SHA-512, ChaCha20-Poly1305; field arithmetic and Poly1305 follow public-domain TweetNaCl / RFC 8439 algorithms) |
-| `src/crypto/qnx65_abi.h` | Generic QNX 6.5 base types and POSIX/Socket constant definitions |
+| `native/` | Complete native C / ARM32 assembly sources (`btstack` lifecycle & iAP2 handover, `smartphone_integrator` wireless graft & wired yield, `libp0916_wcp_hook.so` AirPlay `210.81` / HAP / audio / altscreen / VC bus, standalone `wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch` QNX utilities) |
+| `native/third_party/` | Third-party open-source audio codecs: `faad2/` (FAAD2 `2.11.4` AAC-LC fixed-point subset, GPL-2.0-or-later) and `opus/` (libopus `1.5.x`, BSD-3-Clause) |
+| `mib/wcp-installer/` | M.I.B. `custom.sh` entrypoint, atomic on-device patching installer `wcp_installer.sh`, 3 minimal service wrappers, runtime daemon scripts, and standalone GEM menu (`y_p0916_wcp.esd` + 5 control scripts) |
+| `tools/` | QNX ARM32 cross-build scripts (`build_*.py`), offline OEM ELF/EFS read-only auditors (`verify.py` / `p0916_*.py`), installer stager (`stage_wcp_installer.py`), host unit & Unicorn ARM32 regression suites (`test_*.py`), and synthesized audio test fixture (`tools/fixtures/`) |
+| `LICENSE` / `THIRD_PARTY_NOTICES.txt` | Full GNU GPLv3 license text and third-party copyright, patent, and trademark notices |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** | Bilingual technical implementation docs (Architecture, BT & Wi‑Fi Handover, AirPlay & Audio, Virtual Cockpit, Cardless Auto-Start & Stock Restore) |
+
+### Reproducing Builds & Offline Tests from Source
+
+Building and running the full offline test suite requires the following external local inputs (passed via environment variables or CLI flags; zero local machine paths are hardcoded in the repository):
+
+- **`Zig 0.14.1`** (`P0916_ZIG` / `ZIG` or `--zig`): cross-compiles QNX ARM32 ELFs and host unit-test shared libraries;
+- **User's own stock P0916 backup** (`P0916_APPIMG` pointing to an M.I.B. `appimg` export containing `eso/bin/apps` and `eso/lib/libairplay.so`; optional `P0916_MMX_FS0` for `MU0916-MMX_fs0.bin`);
+- **QNX 6.5 ARM32 link sysroot** (`P0916_QNX_SDK` or `--sdk-lib` providing `crt*.o`, `libc.so.3`, and target headers when rebuilding standalone tools `wcp_wifi_cfg`/`mfi_cert`/`mfi_signer`/`wcp_patch`);
+- **Python 3.12 + Unicorn (`pip install unicorn` or `PYTHONPATH`)** + **POSIX `sh`** (for ARM32 strict-alignment `SCTLR.A=1` emulation and simulated-root installer tests).
+
+```sh
+# 1. Build libp0916_wcp_hook.so and standalone QNX tools (outputs to WCP_BUILD_DIR or local/)
+python3 tools/build_wcp_hook_so.py
+python3 tools/build_wcp_wifi_cfg.py
+python3 tools/build_wcp_mfi_tools.py
+
+# 2. Audit stock appimg anchors and generate patched candidates + WCPATCH1 deltas
+python3 tools/verify.py "$P0916_APPIMG"
+python3 tools/build_btstack_probe.py "$P0916_APPIMG/eso/bin/apps/btstack" --zig "$P0916_ZIG" --iap2-carplay-start-trial --out local/btstack.patched
+python3 tools/build_si_wireless_candidate.py "$P0916_APPIMG/eso/bin/apps/smartphone_integrator" --out local/smartphone_integrator.patched
+python3 tools/build_cm_nosim_candidate.py "$P0916_APPIMG/eso/bin/apps/connectionmanager" --out local/connectionmanager.patched
+python3 tools/build_wcp_patch.py "$P0916_APPIMG"
+
+# 3. Stage installer bundle and run core offline regressions
+python3 tools/stage_wcp_installer.py --out dist/wcp_p0916
+python3 tools/test_wcp_audio_relay.py
+python3 tools/test_wcp_crypto_and_pairing.py
+python3 tools/test_wcp_iap_channel.py
+python3 tools/test_wcp_patch.py "$P0916_APPIMG"
+python3 tools/test_wcp_installer_offline.py "$P0916_APPIMG"
+```
 
 ---
 
@@ -103,6 +137,6 @@ Research and protocol analysis referenced the following 6 open-source projects (
 
 Special thanks also go to **Antigravity (AI collaborator)** for continuous in-depth technical collaboration across protocol research, offline QNX/ARM32 build and emulation verification, audio/protocol architecture refinement, and documentation maintenance.
 
-> All references above are strictly limited to public protocol specifications and architectural research; all source code in this repository is independently developed from scratch (clean-room) with no third-party GPLv3 code copied or linked.
+> All references above are strictly limited to public protocol specifications and architectural research; all first-party code in this repository was developed independently (clean-room), with third-party code strictly limited to `FAAD2` (`GPL-2.0-or-later`) and `libopus` (`BSD-3-Clause`) as documented in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 > **Trademarks**: Audi, Volkswagen Group, Virtual Cockpit, Apple, CarPlay, iPhone, Siri, QNX, Harman, NVIDIA, and Marvell are trademarks or registered trademarks of their respective owners. This is an independent personal research project with no affiliation, endorsement, or sponsorship from any of these companies.
