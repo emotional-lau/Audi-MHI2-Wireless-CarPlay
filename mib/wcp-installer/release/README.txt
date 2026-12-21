@@ -40,8 +40,10 @@ Audi MHI2 CN P0916 Native Wireless CarPlay - v0.1.0-beta.2 (Pre-release)
 3. 车机已安装 M.I.B.（More Incredible Bash），并已完成事前完整备份；
 4. iPhone 已与车机完成原厂经典蓝牙（HFP / A2DP）配对；
 5. 如需 Audi Virtual Cockpit（虚拟座舱）仪表地图、曲目/1 Hz 进度、专辑封面、信号格、
-   3D 转向箭头（RGI）与双向控话，建议提前安装 chefranov/mhi2-au37x-carplay >= v1.1.15
-   （已验证兼容至 v1.1.17；可选，未装仪表补丁时中控主屏无线 CarPlay 与全路音频照常工作）。
+   3D 转向箭头（RGI）与双向控话，建议提前安装 chefranov/mhi2-au37x-carplay v1.1.15 ~ v1.1.17
+   （可选，未装仪表补丁时中控主屏无线 CarPlay 与全路音频照常工作；注意 chefranov v1.2.x 及
+   以上版本已内置实验性原生无线 CarPlay 且尚未验证共存，搭配本项目请停留在 v1.1.15 ~ v1.1.17，
+   切勿同时启用两套无线 CarPlay，请二选一）。
 
 --------------------------------------------------------------------------------
 二、压缩包内容与完整性校验（共 28 个文件，零原厂二进制）
@@ -145,8 +147,10 @@ English Guide
    - Prerequisites: (a) Factory onboard Wi-Fi AP (uap0) working, (b) OEM wired USB
      CarPlay activated and working, (c) M.I.B. installed with a stock backup,
      (d) iPhone already paired via OEM Classic Bluetooth, (e) optional but recommended:
-     chefranov/mhi2-au37x-carplay >= v1.1.15 (verified up to v1.1.17) for full Virtual
-     Cockpit integration.
+     chefranov/mhi2-au37x-carplay v1.1.15 ~ v1.1.17 for full Virtual Cockpit integration
+     (note: chefranov v1.2.x+ includes experimental built-in wireless CarPlay and is
+     untested for coexistence; stay on v1.1.15 ~ v1.1.17 when pairing with this project
+     and do not enable both wireless CarPlay implementations together — choose one).
 
 4. VERIFY ARCHIVE & INSTALL VIA M.I.B. (4 ACTIONS):
    - Verify SHA256SUMS.txt before copying:

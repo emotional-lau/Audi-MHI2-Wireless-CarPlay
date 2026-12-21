@@ -48,7 +48,7 @@ flowchart LR
   - **HAP cryptography, center display & No-SIM suppression**: Onboard MFi coprocessor signing and Wi‑Fi handover, Bonjour discovery, persisted `Pair-Setup`/`Pair-Verify` skipping re-pairing on cold boot, `ChaCha20-Poly1305` control/event channels, `800×480` H.264 projection with MMI rotary knob control, cold-boot headlight night-mode sync, reconnect split-brain recovery, and No-SIM popup suppression (preserving iPhone 4G/5G cellular data);
   - **Zero-underrun separated wireless audio**: Strictly separates voice/navigation (`Opus 16 kHz` bidirectional, including mic uplink and Siri) from main media (`AAC-LC 48 kHz`), using prefill buffering, stall recovery, and elevated real-time thread priority to absorb wireless bursts smoothly with zero modifications to stock Wi‑Fi drivers;
   - **Long-drive stability verified**: Beyond multi-drive full-load sessions, completed a **3 h 23 m** continuous full-load drive test (center display + cluster map + RGI arrows + Now Playing & cover art + bidirectional telephony & dynamic timezone + signal bars + full audio) with zero disconnects;
-  - **Full Audi Virtual Cockpit wireless suite**: Paired with `chefranov/mhi2-au37x-carplay >= v1.1.15` for cluster map projection, Now Playing metadata & 1 Hz smooth progress, live signal bars, album cover art, 3D turn-by-turn maneuver cards (RGI), recent calls/popups/cluster dialing/bidirectional call controls, and global dynamic timezone + DST synchronization.
+  - **Full Audi Virtual Cockpit wireless suite**: Paired with `chefranov/mhi2-au37x-carplay` (`v1.1.15 ~ v1.1.17`) for cluster map projection, Now Playing metadata & 1 Hz smooth progress, live signal bars, album cover art, 3D turn-by-turn maneuver cards (RGI), recent calls/popups/cluster dialing/bidirectional call controls, and global dynamic timezone + DST synchronization.
 - **EU firmware assessment & final polish**:
   - **EU sibling firmware feasibility (not started, no ETA)**: Completed offline read-only feasibility assessments for EU **`MHI2_ER_AU37x_P5089` (MU1326)** and **`MHI2_ER_AUG22_K3346 / K3344` (MU1438)**—`P5089` exhibits high parity with CN `P0916` (pure offset-shift class), while `K3346 / K3344` share core binary parity and the same Tegra MHI2 / `uap0` / AirPlay `210.81` base on an earlier branch requiring additional System Integrator adaptation; porting and on-car testing have not started for either.
   - **Latest polish & pre-release status**:
@@ -59,11 +59,14 @@ flowchart LR
       - Addressed [#11](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues/11) (fresh install / `Clear Pair` failing because stock QNX lacks `tr`) by adding native `wcp_wifi_cfg --gen-uuid` (RFC 4122 v4 UUID directly from `/dev/urandom`) and auto-cleaning orphan `identity.v1` left over from `beta.1` for seamless in-place upgrades;
       - Eliminated concurrent `AirPlayReceiverSessionTearDown` deadlock (`TIMEOUT_SHUTDOWN`) and added an `mdnsd`-down (`-65563`) dial circuit-breaker, lightweight `WCP_CONN_CLOSE` disconnect diagnostics, and OOM 2-FD socket cleanup in the audio relay;
       - Allowlisted sibling CN firmware **`MHI2_CN_AU37x_P1003` (MU0916)** in `CachedTrain.txt` after offline byte-for-byte verification confirmed all 5 core OEM binaries and factory dependencies match `P0916` 100% (strict 3-ELF SHA-1 locks remain enforced; not yet real-vehicle tested by the author — back up via M.I.B. first and community feedback is welcome);
-      - Aligned the GEM `disable.sh` screen notice, verified compatibility with `chefranov/mhi2-au37x-carplay` up to `v1.1.17` (`>= v1.1.15` recommended), and updated `tools/p0916_mmx_efs_audit.py` to scan dynamic F3S wear-leveled volume offsets;
+      - Aligned the GEM `disable.sh` screen notice, verified compatibility with `chefranov/mhi2-au37x-carplay` (`v1.1.15 ~ v1.1.17` recommended), and updated `tools/p0916_mmx_efs_audit.py` to scan dynamic F3S wear-leveled volume offsets;
       - Passed full on-car verification (in-place upgrade, fresh `Clear Pair` setup, cold-boot reconnect, USB yield, and zero-underrun audio) and all five release packaging gates; **[v0.1.0-beta.2](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v0.1.0-beta.2)** (`428,945 B`, ZIP SHA-256 `57aabc1a3f38a38a5a8a775022e10c3e43f876618cee213d17d0d1a60a4c93d9`, Manifest SHA-1 `57a8b63500c0153f5b58c3d11c2bba98c3ade24f`) is now published.
   - **Community firmware survey (hobby project, no ETA)**: Running a classic **Harman MHI2 (NVIDIA Tegra, `MHI2_*` train — not Qualcomm `MHI2Q_*`)** with factory Wi‑Fi (`uap0`), working OEM wired CarPlay, and M.I.B.? Share your car model and full firmware `Train` string in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) (no file uploads needed).
 
-### Compatibility Progress with `chefranov/mhi2-au37x-carplay` (`>= v1.1.15` recommended, verified up to `v1.1.17`)
+### Compatibility Progress with `chefranov/mhi2-au37x-carplay` (`v1.1.15 ~ v1.1.17` recommended)
+
+> [!NOTE]
+> **Coexistence note for `chefranov v1.2.x` and newer**: Starting with `v1.2.x`, `chefranov/mhi2-au37x-carplay` includes its own experimental built-in native wireless CarPlay, which overlaps with this project and has not been verified for coexistence. When pairing with this project, please stay on **`v1.1.15 ~ v1.1.17`** and do not run both wireless CarPlay implementations together (choose one).
 
 | Feature | Status | Notes |
 | :--- | :--- | :--- |
@@ -136,7 +139,7 @@ Research and protocol analysis referenced the following 6 open-source projects (
 4. **[congobg/MHI2Q_WiFi_CarPlay](https://github.com/congobg/MHI2Q_WiFi_CarPlay)**
    - **Referenced for**: Stock `libairplay.so (210.81)` wireless audio relay design (`/info` audio format advertisement, stream type mapping, UDP decoding paced against the stock jitter buffer playhead into PCM, Opus microphone uplink, as well as the `/dev/ooc/startup` SWDL bypass and emergency disable anti-brick guard concepts).
 5. **[chefranov/mhi2-au37x-carplay](https://github.com/chefranov/mhi2-au37x-carplay)**
-   - **Referenced for**: Audi MHI2 AU37x Virtual Cockpit cluster projection and extension project; our wireless CarPlay layer achieves side-by-side coexistence with `v1.1.15+` on real hardware and supports all of its cluster features wirelessly.
+   - **Referenced for**: Audi MHI2 AU37x Virtual Cockpit cluster projection and extension project; our wireless CarPlay layer achieves side-by-side coexistence with `v1.1.15 ~ v1.1.17` on real hardware and supports all of its cluster features wirelessly.
 6. **[Mr-MIBonk/M.I.B._More-Incredible-Bash](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash)**
    - **Referenced for**: MIB2 community maintenance and green-menu custom-script framework (`Run Custom Script` installation entry point and backup tooling foundation).
 

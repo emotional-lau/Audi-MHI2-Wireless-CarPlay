@@ -48,7 +48,7 @@ flowchart LR
   - **HAP 加密与主屏交互**：完成蓝牙 iAP2/MFi 硬件签名与无线交接、Bonjour 发现、`Pair-Setup`/`Pair-Verify` 持久化免重配、`ChaCha20-Poly1305` 控制与事件通道加密、`800×480` H.264 主屏投影、MMI 旋钮流畅交互、冷启动大灯夜间模式同步，以及重连状态自动恢复与热点无 SIM 卡弹窗抑制（完整保留手机 4G/5G 蜂窝上网）；
   - **无线全路音频零欠载**：语音/导航通道（16 kHz Opus 双向，含车载麦克风上行与 Siri）与主媒体通道（48 kHz AAC-LC）严格分离声明，结合预充缓冲、缓冲阻塞恢复与实时线程优先级调度，在不改动原厂 Wi‑Fi 驱动的前提下实现媒体↔导航↔通话反复切流零欠载；
   - **长时驾驶稳定性验证**：在多轮全负荷并发验证之外，后续已完成单次 **3 小时 23 分**高负载连续长测（主屏 + 虚拟座舱副屏地图 + RGI 导航箭头 + 无线曲目与封面 + 双向电话与动态时区 + 信号格 + 全路音频），全程零掉线；
-  - **Audi Virtual Cockpit 仪表全套件适配**：搭配 `chefranov/mhi2-au37x-carplay >= v1.1.15` 实车打通副屏地图、曲目/1 Hz 平滑进度、顶部手机信号格、专辑封面、3D 转向箭头卡片（RGI）、通话列表/弹窗/仪表拨号/双向控话以及全球动态时区与夏令时自动校准。
+  - **Audi Virtual Cockpit 仪表全套件适配**：搭配 `chefranov/mhi2-au37x-carplay`（`v1.1.15 ~ v1.1.17`）实车打通副屏地图、曲目/1 Hz 平滑进度、顶部手机信号格、专辑封面、3D 转向箭头卡片（RGI）、通话列表/弹窗/仪表拨号/双向控话以及全球动态时区与夏令时自动校准。
 - **欧版固件评估与后续收尾**：
   - **欧版同源固件可行性评估（均未开始移植，无 ETA）**：已完成欧版 **`MHI2_ER_AU37x_P5089` (MU1326)** 与 **`MHI2_ER_AUG22_K3346 / K3344` (MU1438)** 的离线只读可行性评估——`P5089` 与国行 `P0916` 高度同源；`K3346 / K3344` 同样共享经典 Tegra MHI2、`uap0` 与 AirPlay `210.81` 底座且两者核心二进制一致，但属较早分支，系统集成层需额外适配；目前均未开始正式移植与实车验证。
   - **最新收尾与发包前进展**：
@@ -59,11 +59,14 @@ flowchart LR
       - 针对 [#11](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues/11)（全新安装 / `Clear Pair` 后缺失 `tr` 命令致无法生成配对 ID），新增 `wcp_wifi_cfg --gen-uuid` 原生直读 `/dev/urandom` 生成 RFC 4122 v4 UUID 并自动清理 `beta.1` 遗留孤儿 `identity.v1`，确保全新安装与原地升级一次可用；
       - 修复并发 `AirPlayReceiverSessionTearDown` 竞态死锁（`TIMEOUT_SHUTDOWN`）与 `mdnsd` 退出后 `-65563` 无效重拨熔断停拨，补充 `WCP_CONN_CLOSE` 轻量诊断埋点，并修复音频中继极端 OOM 路径 2 个 socket FD 回收；
       - 客观开放国行同源固件 **`MHI2_CN_AU37x_P1003`（MU0916）** 安装器 `CachedTrain.txt` 白名单（离线逐字节核验 5 份核心业务程序与原厂依赖均与 `P0916` 100% 一致，底层仍严格执行 3 份原厂 ELF SHA-1 门禁；作者本人暂无 `P1003` 实车，欢迎做好 M.I.B. 完整备份后实车测试反馈）；
-      - 同步对齐 GEM `disable.sh` 屏幕提示文案、兼容验证 `chefranov/mhi2-au37x-carplay` 至 `v1.1.17`（建议 `>= v1.1.15`），并优化 `tools/p0916_mmx_efs_audit.py` 动态扫描 F3S 磨损均衡卷位置；
+      - 同步对齐 GEM `disable.sh` 屏幕提示文案、兼容验证 `chefranov/mhi2-au37x-carplay`（推荐 `v1.1.15 ~ v1.1.17`），并优化 `tools/p0916_mmx_efs_audit.py` 动态扫描 F3S 磨损均衡卷位置；
       - 已完成原地升级、全新配对（`Clear Pair`）、冷启直连、USB 切换与音频全路零欠载实车全线验收，并通过五门禁打包终检，最新 Pre-release **[v0.1.0-beta.2](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v0.1.0-beta.2)** 现已发布（安装包 `428,945 B`，ZIP SHA-256 `57aabc1a3f38a38a5a8a775022e10c3e43f876618cee213d17d0d1a60a4c93d9`，Manifest SHA-1 `57a8b63500c0153f5b58c3d11c2bba98c3ade24f`）。
   - **社区固件摸底（无 ETA，个人业余项目）**：如果你使用的是配备原厂车载 Wi‑Fi（`uap0`）、原厂有线 CarPlay 及 M.I.B. 的经典 **Harman MHI2（NVIDIA Tegra，`MHI2_*` 固件，不含高通 `MHI2Q_*`）**，欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 回复登记你的车型与完整 `Train` 版本号（暂无需上传任何文件）。
 
-### 附：与 `chefranov/mhi2-au37x-carplay`（建议 `>= v1.1.15`，已验证兼容至 `v1.1.17`）仪表项目的无线适配进度
+### 附：与 `chefranov/mhi2-au37x-carplay`（推荐 `v1.1.15 ~ v1.1.17`）仪表项目的无线适配进度
+
+> [!NOTE]
+> **关于 `chefranov v1.2.x` 及以上版本的共存提醒**：`chefranov/mhi2-au37x-carplay` 自 `v1.2.x` 起已内置实验性原生无线 CarPlay，与本项目无线链路存在功能重叠且尚未验证共存兼容性。如需与本项目搭配使用，请停留在 **`v1.1.15 ~ v1.1.17`**，切勿同时启用两套无线 CarPlay（请二选一）。
 
 | 功能模块 | 适配状态 | 说明 |
 | :--- | :--- | :--- |
@@ -136,7 +139,7 @@ python3 tools/test_wcp_installer_offline.py "$P0916_APPIMG"
 4. **[congobg/MHI2Q_WiFi_CarPlay](https://github.com/congobg/MHI2Q_WiFi_CarPlay)**
    - **参考内容**：基于原厂 `libairplay.so (210.81)` 的无线音频中继思路（无线 `/info` 音频能力声明、媒体流类型兼容映射、UDP 解码并结合原厂抖动缓冲播放进度限速回喂 PCM、麦克风上行编码方案，以及 `/dev/ooc/startup` SWDL 旁路与应急禁用防砖护栏思路）。
 5. **[chefranov/mhi2-au37x-carplay](https://github.com/chefranov/mhi2-au37x-carplay)**
-   - **参考内容**：面向奥迪 MHI2 AU37x 虚拟座舱的仪表 CarPlay 副屏投屏与扩展项目；本项目已与其 `v1.1.15+` 实现无线共存并打通全部仪表扩展功能。
+   - **参考内容**：面向奥迪 MHI2 AU37x 虚拟座舱的仪表 CarPlay 副屏投屏与扩展项目；本项目已与其 `v1.1.15 ~ v1.1.17` 实现无线共存并打通全部仪表扩展功能。
 6. **[Mr-MIBonk/M.I.B._More-Incredible-Bash](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash)**
    - **参考内容**：MIB2 社区维护与绿菜单自定义脚本扩展框架（自定义脚本安装入口与备份工具生态基础）。
 
