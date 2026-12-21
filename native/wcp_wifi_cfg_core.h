@@ -59,4 +59,6 @@ int wcp_wcfg_verify_psk(const struct wcp_sqlite_wlan_ap *ap,
                         const uint8_t expected_pmk[WCP_WCFG_PMK_LEN],
                         int *out_ssid_match, int *out_pmk_match);
 
+void wcp_wcfg_format_uuid_v4(const uint8_t rand16[16], char out[37]);
+
 #endif /* P0916_WCP_WIFI_CFG_CORE_H */

@@ -26,7 +26,7 @@ echo 'disabled_by_gem' > "$ota_base/disabled.tmp" 2>/dev/null && mv -f "$ota_bas
 echo 'Running: syncing filesystem ...'
 sync >/dev/null 2>&1 || :
 echo 'Result : Wireless CarPlay: DISABLED / Stock Wired Mode (reboot MMI to take effect).'
-echo 'Note   : Anti-SIM popup patch is NOT affected.'
+echo 'Note   : All wrappers (including Anti-SIM popup patch) fall back to stock.'
 echo '----------------------------------------'
 echo '[DONE] Operation finished. Press BACK to exit.'
 exit 0

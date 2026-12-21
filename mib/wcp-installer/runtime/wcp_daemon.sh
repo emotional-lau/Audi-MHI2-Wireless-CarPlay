@@ -222,45 +222,60 @@ valid_uuid_from_file() {
 }
 
 generate_uuid_v4() {
-    tries=0
-    hex_pool=
-    while [ "$tries" -lt 8 ]; do
-        chunk=$(dd if=/dev/urandom bs=2048 count=1 2>/dev/null | tr -cd '0-9a-f' 2>/dev/null)
-        hex_pool="${hex_pool}${chunk}"
-        if [ "${#hex_pool}" -ge 32 ]; then
-            break
-        fi
-        tries=$((tries + 1))
-    done
-    echo "$hex_pool" | awk '
-        {
-            h = tolower($1)
-            if (length(h) >= 32 && h ~ /^[0-9a-f]+$/) {
-                v = (index("0123456789abcdef", substr(h, 17, 1)) - 1) % 4
-                u = substr(h, 1, 8) "-" substr(h, 9, 4) "-4" substr(h, 14, 3) "-" substr("89ab", v + 1, 1) substr(h, 18, 3) "-" substr(h, 21, 12)
-                if (length(u) == 36) {
-                    print u
-                    ok = 1
-                }
+    wifi_cfg_bin="$app_base/bin/wcp_wifi_cfg"
+    [ -x "$wifi_cfg_bin" ] || return 1
+    LD_LIBRARY_PATH="$runtime_libs" "$wifi_cfg_bin" --gen-uuid 2>/dev/null | awk '
+        NR == 1 {
+            sub(/\r$/, "")
+            s = $0
+            if (length(s) == 36 &&
+                substr(s, 9, 1) == "-" && substr(s, 14, 1) == "-" &&
+                substr(s, 15, 1) == "4" &&
+                substr(s, 19, 1) == "-" && index("89ab", substr(s, 20, 1)) > 0 &&
+                substr(s, 24, 1) == "-" &&
+                (substr(s, 1, 8) substr(s, 10, 4) substr(s, 15, 4) substr(s, 20, 4) substr(s, 25, 12)) ~ /^[0-9a-f]+$/) {
+                print s
+                ok = 1
             }
+            exit
         }
         END { exit ok ? 0 : 1 }'
 }
 
 wcp_pi=
+wcp_pi_state=fail
 if [ -r "$pair_dir/pairing_id.txt" ]; then
     wcp_pi=$(valid_uuid_from_file "$pair_dir/pairing_id.txt") || wcp_pi=
+    if [ -n "$wcp_pi" ]; then
+        wcp_pi_state=loaded
+    fi
 fi
 if [ -z "$wcp_pi" ]; then
     wcp_pi=$(generate_uuid_v4) || wcp_pi=
     if [ -n "$wcp_pi" ]; then
+        wcp_pi_state=generated
         (
             umask 077
             echo "$wcp_pi" > "$pair_dir/pairing_id.txt.tmp" && mv -f "$pair_dir/pairing_id.txt.tmp" "$pair_dir/pairing_id.txt"
         ) 2>/dev/null || rm -f "$pair_dir/pairing_id.txt.tmp" 2>/dev/null
+        has_peer=no
+        for pf_chk in "$pair_dir"/peer-* "$pair_dir"/PEER-*; do
+            [ -f "$pf_chk" ] && [ -s "$pf_chk" ] || continue
+            pbn_chk=${pf_chk##*/}
+            case "$pbn_chk" in *.tmp|*.TMP) continue ;; esac
+            has_peer=yes
+            break
+        done
+        if [ "$has_peer" = no ]; then
+            if [ -e "$pair_dir/identity.v1" ] || [ -e "$pair_dir/IDENTITY.V1" ] || [ -e "$ram/pair_store/identity.v1" ]; then
+                rm -f "$pair_dir/identity.v1" "$pair_dir/IDENTITY.V1" "$ram/pair_store/identity.v1" "$ram/pair_synced/identity.v1.stat" 2>/dev/null || :
+                daemon_log 'pair_orphan_identity=cleaned'
+            fi
+        fi
         sync >/dev/null 2>&1 || :
     fi
 fi
+daemon_log "pairing_id=$wcp_pi_state"
 if [ -n "$wcp_pi" ]; then
     (
         umask 077
@@ -746,6 +761,13 @@ setup_wireless_ap() {
             wifi_cfg_diag_val=$(awk 'NR == 1 { sub(/\r$/, ""); print; exit }' "$ram/wifi_cfg.diag" 2>/dev/null)
             [ -n "$wifi_cfg_diag_val" ] && daemon_log "wifi_cfg_diag=$wifi_cfg_diag_val"
         fi
+    else
+        skip_reason=
+        [ -n "$wifi_channel" ] || skip_reason="${skip_reason}no_ch,"
+        [ -n "$uap_mac_colon" ] || skip_reason="${skip_reason}no_mac,"
+        [ -n "$wcp_pi" ] || skip_reason="${skip_reason}no_pi,"
+        skip_reason=${skip_reason%,}
+        daemon_log "wifi_once=skip reason=${skip_reason:-unknown}"
     fi
 
     ensure_wifi_ie || :

@@ -118,11 +118,38 @@ def parse_eso_json(blob):
     return json.JSONDecoder().raw_decode(text[brace:])[0]
 
 
+def find_system_efs(image):
+    for match in re.finditer(b'QSSL_F3S', image):
+        boot = match.start() - 4
+        unit_header = match.start() & ~0xFFF
+        if boot < 0 or unit_header < 0:
+            continue
+        try:
+            efs = Efs(image, boot, unit_header)
+            efs.read_file('/etc/eso/production/connectivity.json')
+            return efs, boot, unit_header
+        except Exception:
+            continue
+    raise ValueError('Unable to locate valid QSSL_F3S efs-system volume containing /etc/eso/production/connectivity.json')
+
+
+def resolve_mmx_image(arg_path: Path) -> Path:
+    if arg_path.is_file():
+        return arg_path
+    exact = arg_path / 'MU0916-MMX_fs0.bin'
+    if exact.is_file():
+        return exact
+    cands = sorted(arg_path.glob('*-MMX_fs0.bin'))
+    if len(cands) == 1:
+        return cands[0]
+    raise FileNotFoundError(f'MMX_fs0.bin not found under {arg_path}')
+
+
 def main():
-    folder = Path(sys.argv[1])
-    image = (folder / 'MU0916-MMX_fs0.bin').read_bytes()
-    match = next(m for m in re.finditer(b'QSSL_F3S', image) if (m.start() & ~0x1FFFF) == 0x3600000)
-    efs = Efs(image, match.start() - 4, match.start() & ~0xFFF)
+    image_path = resolve_mmx_image(Path(sys.argv[1]))
+    image = image_path.read_bytes()
+    efs, boot, unit_header = find_system_efs(image)
+    print(f'F3S efs-system: image={image_path.name} boot={hex(boot)} unit_header={hex(unit_header)}')
 
     conn = parse_eso_json(efs.read_file('/etc/eso/production/connectivity.json'))
     assert conn['bluetooth']['enableIap'] is False

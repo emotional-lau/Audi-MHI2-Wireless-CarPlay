@@ -1285,6 +1285,9 @@ int wcp_audio_relay_start(unsigned slot, int wire_type, uint64_t wire_fmt,
         return WCP_kUnknownErr;
     }
 
+    s->ext_fd = ext_fd;
+    s->lo_fd = lo_fd;
+
     if (wire_fmt == WCP_AFMT_AAC_LC_48K_ST) {
         s->aac_dec = wcp_aac_dec_create(48000, 2);
         if (!s->aac_dec) {
@@ -1313,8 +1316,6 @@ int wcp_audio_relay_start(unsigned slot, int wire_type, uint64_t wire_fmt,
     s->ext_port = ext_port;
     s->stock_port = stock_port;
     s->stock_family = stock_family;
-    s->ext_fd = ext_fd;
-    s->lo_fd = lo_fd;
     memcpy(s->read_key, read_key, WCP_KEY_LEN);
     memcpy(s->write_key, write_key, WCP_KEY_LEN);
     s->jb_ptr = (volatile uint8_t *)jb_ptr;

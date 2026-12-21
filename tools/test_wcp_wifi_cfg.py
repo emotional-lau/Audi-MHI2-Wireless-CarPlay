@@ -197,6 +197,44 @@ static void test_verify_psk(void)
     CHECK(wcp_wcfg_valid_passphrase(p64, 64u) == 0);
 }
 
+static void test_format_uuid_v4(void)
+{
+    uint8_t z[16];
+    uint8_t ff[16];
+    uint8_t sample[16] = {
+        0x01u, 0x23u, 0x45u, 0x67u, 0x89u, 0xabu, 0xcdu, 0xefu,
+        0xfeu, 0xdcu, 0xbau, 0x98u, 0x76u, 0x54u, 0x32u, 0x10u,
+    };
+    char out[37];
+
+    memset(z, 0x00, sizeof(z));
+    memset(ff, 0xff, sizeof(ff));
+
+    wcp_wcfg_format_uuid_v4(z, out);
+    CHECK(strlen(out) == 36u);
+    CHECK(strcmp(out, "00000000-0000-4000-8000-000000000000") == 0);
+
+    wcp_wcfg_format_uuid_v4(ff, out);
+    CHECK(strlen(out) == 36u);
+    CHECK(strcmp(out, "ffffffff-ffff-4fff-bfff-ffffffffffff") == 0);
+
+    wcp_wcfg_format_uuid_v4(sample, out);
+    CHECK(strlen(out) == 36u);
+    CHECK(strcmp(out, "01234567-89ab-4def-bedc-ba9876543210") == 0);
+    /* Verify input array was not mutated */
+    CHECK(sample[6] == 0xcdu && sample[8] == 0xfeu);
+
+    /* Variant nibbles 8, 9, a, b */
+    for (uint8_t hi = 0u; hi < 4u; ++hi) {
+        uint8_t v[16];
+        memset(v, 0x00, sizeof(v));
+        v[8] = (uint8_t)(hi << 4);
+        wcp_wcfg_format_uuid_v4(v, out);
+        CHECK(out[14] == '4');
+        CHECK(out[19] == "89ab"[hi]);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "--e2e-check") == 0) {
@@ -224,6 +262,7 @@ int main(int argc, char **argv)
     test_sha1_hmac_pbkdf2();
     test_blob_and_cfg_parsers();
     test_verify_psk();
+    test_format_uuid_v4();
     printf("PASS: Host wcp_wifi_cfg_core unit tests passed.\n");
     return 0;
 }
@@ -343,6 +382,7 @@ def run_unicorn_arm32_test(elf_path: Path):
     }
     fn_parse = syms['wcp_wcfg_parse_persistence_blob']
     fn_verify = syms['wcp_wcfg_verify_psk']
+    fn_uuid = syms['wcp_wcfg_format_uuid_v4']
 
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     e_phoff, e_phentsz, e_phnum = struct.unpack_from('<I', raw, 28)[0], struct.unpack_from('<H', raw, 42)[0], struct.unpack_from('<H', raw, 44)[0]
@@ -459,7 +499,20 @@ def run_unicorn_arm32_test(elf_path: Path):
     assert struct.unpack('<I', uc.mem_read(sm_addr, 4))[0] == 1
     assert struct.unpack('<I', uc.mem_read(pm_addr, 4))[0] == 1
 
-    print('PASS: Unicorn ARM32 (SCTLR.A=1) parse_persistence_blob & 4096-iter PBKDF2 verify_psk passed.')
+    # Test wcp_wcfg_format_uuid_v4 at unaligned +1 offsets under SCTLR.A=1
+    uuid_in_addr = scratch + 0x2301
+    uuid_out_addr = scratch + 0x2341
+    uc.mem_write(uuid_in_addr, bytes.fromhex('0123456789abcdeffedcba9876543210'))
+    uc.mem_write(uuid_out_addr, b'\xaa' * 40)
+    uc.reg_write(UC_ARM_REG_SP, stack_base + 0x10000)
+    uc.reg_write(UC_ARM_REG_LR, stop_addr)
+    uc.reg_write(UC_ARM_REG_R0, uuid_in_addr)
+    uc.reg_write(UC_ARM_REG_R1, uuid_out_addr)
+    uc.emu_start(fn_uuid, stop_addr)
+    uuid_got = bytes(uc.mem_read(uuid_out_addr, 37))
+    assert uuid_got == b'01234567-89ab-4def-bedc-ba9876543210\x00', f'ARM32 format_uuid_v4 mismatch: {uuid_got!r}'
+
+    print('PASS: Unicorn ARM32 (SCTLR.A=1) parse_persistence_blob, 4096-iter PBKDF2 verify_psk & format_uuid_v4 passed.')
 
 
 def main():

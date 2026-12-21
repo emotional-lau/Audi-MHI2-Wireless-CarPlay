@@ -49,7 +49,7 @@ def sha1_of(path: Path) -> str:
 MISSING_QNX_CMD_RE = re.compile(
     r'(?:^|[;&|(`]\s*|\$\(\s*|\b(?:then|do|else|if)\s+|!\s*)'
     r'(?:printf|rmdir|mktemp|stat|readlink|realpath|seq|xargs|which|pgrep|pkill|timeout|'
-    r'od|hexdump|xxd|md5sum|sha256sum|cksum|date|hostname|id)'
+    r'od|hexdump|xxd|md5sum|sha256sum|cksum|date|hostname|id|tr)'
     r'(?=$|\s|[;&|)`])'
 )
 
@@ -102,9 +102,9 @@ def run_static_checks(sh_bin: str):
             raise AssertionError(f'Internal label passed the release check: {sample}')
 
     # Self-test linter rules against positives and safe negatives
-    for bad in ("printf '%s\\n' foo", 'if rmdir /tmp/x; then', 'x=$(mktemp)', 'stat -c %s f', 'source /tmp/a.sh'):
+    for bad in ("printf '%s\\n' foo", 'if rmdir /tmp/x; then', 'x=$(mktemp)', 'stat -c %s f', 'source /tmp/a.sh', "echo abc | tr -cd '0-9a-f'"):
         assert _line_has_forbidden_qnx_cmd(bad) is not None, f'Linter failed to catch: {bad}'
-    for good in ('ls -l "$f" > "$ram/foo.stat"', 'src_stat=1', 'status=ok', 'echo "date check skipped"'):
+    for good in ('ls -l "$f" > "$ram/foo.stat"', 'src_stat=1', 'status=ok', 'echo "date check skipped"', 'train_match=yes', 'if true; then'):
         assert _line_has_forbidden_qnx_cmd(good) is None, f'Linter false-positive on: {good}'
 
     all_files = sorted(p for p in PKG_SRC.rglob('*') if p.is_file())
@@ -487,6 +487,23 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         assert tree_snapshot(root) == baseline_snap
         test_package_rejections(sh_bin, pkg, root, sd, mock_bin, td_path)
 
+        # 1b. Firmware train allowlist: P1003 passes CHECK; unknown/missing train rejected cleanly
+        train_file = root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt'
+        train_file.write_text('MHI2_CN_AU37x_P1003\n', encoding='utf-8')
+        r1_p1003 = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
+        assert 'Firmware train lock : PASS (MHI2_CN_AU37x_P1003' in r1_p1003.stdout
+        assert 'P0916 CHECK: PASS' in r1_p1003.stdout
+        train_file.write_text('MHI2_ER_AU37x_P5089\n', encoding='utf-8')
+        r1_bad_train = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+        assert r1_bad_train.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_train.stdout
+        r1_bad_inst = run_sh(sh_bin, installer, ['install', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+        assert r1_bad_inst.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_inst.stdout
+        train_file.unlink()
+        r1_miss_train = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+        assert r1_miss_train.returncode != 0 and 'firmware train lock failed (status=missing' in r1_miss_train.stdout
+        train_file.write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        assert tree_snapshot(root) == baseline_snap
+
         # 2. INSTALL (fresh, simulating QNX 6.5 mount output omitting "(ro)" while /mnt/app is RO)
         qnx_ro_env = {'WCP_TEST_QNX_OMIT_RO': '1', 'WCP_TEST_SIM_RO': '1'}
         r2 = run_sh(
@@ -563,7 +580,7 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         g_dis = run_sh(sh_bin, gem_dir / 'disable.sh', [], root, mock_bin)
         assert 'Running:' in g_dis.stdout and '[DONE]' in g_dis.stdout and 'Press BACK' in g_dis.stdout
         assert 'DISABLED' in g_dis.stdout
-        assert 'Anti-SIM popup patch is NOT affected' in g_dis.stdout
+        assert 'All wrappers (including Anti-SIM popup patch) fall back to stock.' in g_dis.stdout
         assert (root / 'mnt/ota/p0916_wcp/disabled').is_file()
 
         g_en = run_sh(sh_bin, gem_dir / 'enable.sh', [], root, mock_bin)
@@ -652,6 +669,17 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         assert tree_snapshot(root) == baseline_snap, 'Tree after RESTORE differs from stock baseline!'
         r6_chk = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['check', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
         assert 'Install state : stock' in r6_chk.stdout
+
+        # 6b. P1003 full INSTALL -> RESTORE cycle with identical stock ELF hashes
+        train_file.write_text('MHI2_CN_AU37x_P1003\n', encoding='utf-8')
+        r6_p1003_inst = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+        assert 'Firmware train lock : PASS (MHI2_CN_AU37x_P1003' in r6_p1003_inst.stdout
+        assert 'P0916 INSTALL: PASS' in r6_p1003_inst.stdout
+        verify_installed(root, pkg_v2)
+        r6_p1003_rest = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+        assert 'P0916 RESTORE: PASS' in r6_p1003_rest.stdout
+        train_file.write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        assert tree_snapshot(root) == baseline_snap
 
         # 7. Interrupted install fault injection -> automatic trap rollback to exact baseline
         r7 = run_sh(
@@ -988,13 +1016,22 @@ exit 0
             """#!/bin/sh
 diag_p=
 diag_mode=0
+gen_uuid=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --diag-file) diag_p=$2; shift 2 ;;
     --diag) diag_mode=1; shift ;;
+    --gen-uuid) gen_uuid=1; shift ;;
     *) shift ;;
   esac
 done
+if [ "$gen_uuid" = 1 ]; then
+  if [ "${WCP_TEST_MOCK_GEN_UUID_FAIL:-0}" = 1 ]; then
+    exit 10
+  fi
+  echo "${WCP_TEST_MOCK_GEN_UUID_VAL:-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee}"
+  exit 0
+fi
 if [ "${WCP_TEST_MOCK_WLAN_ACTIVE:-1}" = 0 ]; then
   line="status=no_live_pmk wlan_active=0 ap_active=0 ch=11 ssid_match=0 psk_len=0 pmk_src=none pmk_match=0 row_src=exact"
   [ -n "$diag_p" ] && echo "$line" > "$diag_p"
@@ -1392,6 +1429,111 @@ fi
         proc_9l.wait(timeout=10)
         assert proc_9l.returncode == 0
         (dram / 'daemon.stop').unlink(missing_ok=True)
+
+        # 9m: Fresh install / Clear Pair (no pairing_id.txt) -> uses wcp_wifi_cfg --gen-uuid without tr
+        gen_uuid_val = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+        (dpair / 'pairing_id.txt').unlink(missing_ok=True)
+        for f in ('pairing_id.txt', 'wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot'):
+            (dram / f).unlink(missing_ok=True)
+        run_sh(
+            sh_bin,
+            daemon_sh,
+            [],
+            droot,
+            dmock,
+            extra_env={
+                **base_denv,
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_GEN_UUID_VAL': gen_uuid_val,
+            },
+        )
+        assert (dpair / 'pairing_id.txt').read_text(encoding='utf-8').strip() == gen_uuid_val
+        assert (dram / 'pairing_id.txt').read_text(encoding='utf-8').strip() == gen_uuid_val
+        wifi_once_9m = (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()
+        assert len(wifi_once_9m) == 10 and wifi_once_9m[8] == gen_uuid_val
+        dlog_9m = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'pairing_id=generated' in dlog_9m
+        assert 'wifi_once=ready psk_src=sqlite_verified' in dlog_9m
+        assert gen_uuid_val not in dlog_9m, 'UUID leaked in daemon.log'
+
+        # 9n: beta.1 upgrade compatibility - orphan identity.v1 cleaned when no peer-* exists, preserved when peer-* exists
+        (dpair / 'pairing_id.txt').unlink(missing_ok=True)
+        for old_p in list(dpair.glob('peer-*')) + list(dpair.glob('PEER-*')):
+            old_p.unlink(missing_ok=True)
+        (dpair / 'identity.v1').write_bytes(b'ORPHAN_BETA1_ID')
+        (dpair / 'IDENTITY.V1').write_bytes(b'ORPHAN_BETA1_ID_UP')
+        for f in ('pairing_id.txt', 'wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot'):
+            (dram / f).unlink(missing_ok=True)
+        (dram / 'pair_store/identity.v1').unlink(missing_ok=True)
+        (dram / 'pair_synced/identity.v1.stat').unlink(missing_ok=True)
+        run_sh(
+            sh_bin,
+            daemon_sh,
+            [],
+            droot,
+            dmock,
+            extra_env={
+                **base_denv,
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_GEN_UUID_VAL': gen_uuid_val,
+            },
+        )
+        assert not (dpair / 'identity.v1').exists()
+        assert not (dpair / 'IDENTITY.V1').exists()
+        assert not (dram / 'pair_store/identity.v1').exists()
+        dlog_9n1 = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'pair_orphan_identity=cleaned' in dlog_9n1
+        assert 'pairing_id=generated' in dlog_9n1
+
+        # With an existing peer-* file, identity.v1 must be preserved even if pairing_id.txt is regenerated
+        (dpair / 'pairing_id.txt').unlink(missing_ok=True)
+        (dpair / 'identity.v1').write_bytes(b'KEEP_PAIRED_ID')
+        (dpair / 'peer-123456').write_bytes(b'KEEP_PEER_DATA')
+        for f in ('pairing_id.txt', 'wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot'):
+            (dram / f).unlink(missing_ok=True)
+        (dram / 'pair_store/identity.v1').unlink(missing_ok=True)
+        run_sh(
+            sh_bin,
+            daemon_sh,
+            [],
+            droot,
+            dmock,
+            extra_env={
+                **base_denv,
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_GEN_UUID_VAL': gen_uuid_val,
+            },
+        )
+        assert (dpair / 'identity.v1').read_bytes() == b'KEEP_PAIRED_ID'
+        assert (dram / 'pair_store/identity.v1').read_bytes() == b'KEEP_PAIRED_ID'
+        dlog_9n2 = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'pair_orphan_identity=cleaned' not in dlog_9n2
+        assert 'pairing_id=generated' in dlog_9n2
+
+        # 9o: --gen-uuid failure -> logs pairing_id=fail and wifi_once=skip reason=no_pi
+        (dpair / 'pairing_id.txt').unlink(missing_ok=True)
+        for f in ('pairing_id.txt', 'wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot'):
+            (dram / f).unlink(missing_ok=True)
+        run_sh(
+            sh_bin,
+            daemon_sh,
+            [],
+            droot,
+            dmock,
+            extra_env={
+                **base_denv,
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_GEN_UUID_FAIL': '1',
+            },
+        )
+        assert not (dram / 'wifi.once').exists()
+        dlog_9o = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'pairing_id=fail' in dlog_9o
+        assert 'wifi_once=skip reason=no_pi' in dlog_9o
 
     print('PASS: P0916 Native Wireless CarPlay installation, recovery, runtime and GEM scenarios.')
 

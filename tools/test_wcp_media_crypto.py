@@ -1103,11 +1103,14 @@ char *qstub_getenv(const char *name) {
     if (strcmp(name, "P0916_WCP_BT_DIAL_REQ") == 0) return "/vfs/wcp_bt_dial.req";
     return NULL;
 }
+static int g_errno_val_alt = 0;
+static int g_use_alt_errno = 0;
+static void (*g_mock_usleep_fn)(unsigned int u) = NULL;
 int qstub_getpid(void) { return 4242; }
-int qstub_usleep(unsigned int u) { (void)u; return 0; }
+int qstub_usleep(unsigned int u) { if (g_mock_usleep_fn) g_mock_usleep_fn(u); return 0; }
 unsigned int qstub_sleep(unsigned int s) { (void)s; return 0u; }
 int qstub_clock_gettime(int id, struct qnx_timespec *tp) { (void)id; if (tp) { tp->tv_sec = g_test_clock_sec; tp->tv_nsec = 123000000; } return 0; }
-int *qstub___get_errno_ptr(void) { return &g_errno_val; }
+int *qstub___get_errno_ptr(void) { return g_use_alt_errno ? &g_errno_val_alt : &g_errno_val; }
 int qstub_pthread_mutex_lock(qnx_pthread_mutex_t *m) { if (m) m->__owner = 1u; return 0; }
 int qstub_pthread_mutex_unlock(qnx_pthread_mutex_t *m) { if (m) m->__owner = 0xffffffffu; return 0; }
 int qstub_pthread_once(qnx_pthread_once_t *oc, void (*fn)(void)) {
@@ -1536,8 +1539,13 @@ static int mock_del_open(void *conn) {
     (void)conn;
     return 0;
 }
+static int mock_del_handle(void *conn, void *msg) {
+    (void)conn; (void)msg;
+    return 0;
+}
 
 static int g_mock_td_calls = 0;
+static void (*g_mock_td_reenter_fn)(void *session) = NULL;
 static int mock_stock_teardown(void *session, void *request, uintptr_t reason, void *done_out) {
     (void)request; (void)reason;
     ++g_mock_td_calls;
@@ -1545,6 +1553,8 @@ static int mock_stock_teardown(void *session, void *request, uintptr_t reason, v
     g_td_retired_inside = m ? m->retired : -9;
     g_td_stream0_failed_inside = m ? m->streams[0].failed : -9;
     g_td_stream2_failed_inside = m ? m->streams[2].failed : -9;
+    if (g_mock_td_reenter_fn)
+        g_mock_td_reenter_fn(session);
     if (session == g_td_expected_sess && done_out != NULL)
         *(uint8_t *)done_out = g_td_done_val;
     return 0;
@@ -1560,9 +1570,13 @@ static void mock_derive_screen_aes(const void *master_key, size_t master_len, ui
 }
 
 static int g_mock_ctrl_active = 0;
+static int g_mock_ctrl_ready = 1;
+static int g_mock_ctrl_disc_rc = 0;
 static int g_mock_ctrl_disc_calls = 0;
 static int g_mock_ctrl_pause_logs = 0;
 static int g_mock_ctrl_wired_pause_logs = 0;
+static int g_mock_ctrl_not_ready_logs = 0;
+static int g_mock_ctrl_mdns_down_logs = 0;
 static int g_mock_ctrl_dial_logs = 0;
 static void mock_ctrl_log(const char *fmt, ...) {
     char buf[128];
@@ -1574,15 +1588,45 @@ static void mock_ctrl_log(const char *fmt, ...) {
         ++g_mock_ctrl_pause_logs;
     if (strcmp(buf, "WCP_CTRL_PAUSED_WIRED") == 0)
         ++g_mock_ctrl_wired_pause_logs;
+    if (strcmp(buf, "WCP_CTRL_PAUSED_NOT_READY") == 0)
+        ++g_mock_ctrl_not_ready_logs;
+    if (strcmp(buf, "WCP_CTRL_PAUSED_MDNS_DOWN") == 0)
+        ++g_mock_ctrl_mdns_down_logs;
     if (strcmp(buf, "WCP_CTRL_BT_DIAL_REQ") == 0)
         ++g_mock_ctrl_dial_logs;
     wcp_log("%s", buf);
 }
 static int mock_ctrl_has_active(void) { return g_mock_ctrl_active; }
+static int mock_ctrl_is_ready(void) { return g_mock_ctrl_ready; }
 static int mock_ctrl_discover(const char *iface, const uint8_t peer_mac[6], uint64_t dev_id) {
     (void)iface; (void)peer_mac; (void)dev_id;
     ++g_mock_ctrl_disc_calls;
-    return 0;
+    return g_mock_ctrl_disc_rc;
+}
+
+static int g_reenter_same_rc = -999;
+static void mock_td_reenter_same(void *session) {
+    g_reenter_same_rc = AirPlayReceiverSessionTearDown(session, NULL, (uintptr_t)(intptr_t)-6753,
+                                                       (void *)(uintptr_t)0xdeadbeefu);
+}
+
+static int g_usleep_test_calls = 0;
+static unsigned int g_usleep_last_arg = 0u;
+static void mock_usleep_finish_slot0(unsigned int u) {
+    g_usleep_last_arg = u;
+    ++g_usleep_test_calls;
+    if (g_usleep_test_calls >= 3) {
+        g_teardown_slots[0].in_progress = 0;
+        g_teardown_slots[0].session = NULL;
+        g_teardown_slots[0].owner = NULL;
+    }
+}
+
+static void mock_usleep_advance_timeout(unsigned int u) {
+    g_usleep_last_arg = u;
+    ++g_usleep_test_calls;
+    if (g_usleep_test_calls >= 2)
+        g_test_clock_sec += 3;
 }
 
 void *qstub_dlsym(void *handle, const char *sym) {
@@ -2747,6 +2791,322 @@ int main(void) {
         g_log_path[0] = '\0';
         g_log_rotate_bytes = WCP_MAIN_LOG_ROTATE_BYTES;
         pthread_mutex_unlock(&g_log_lock);
+    }
+
+    /* 11. Group B P1-a: AirPlayReceiverSessionTearDown concurrency dedup + g_mdns_registered reset */
+    {
+        (void)unlink("/vfs/wcp.log");
+        g_test_si_managed = "1";
+        g_test_clock_sec = 200;
+        wcp_log("GROUPB_P1A_BEGIN");
+        struct vfile *blf = vfs_find("/vfs/wcp.log");
+        if (!blf)
+            return -82;
+
+        /* 11a. Same-thread recursive reentry does not deadlock or double-call stock TearDown */
+        memset(&g_sessions[0], 0, sizeof(g_sessions[0]));
+        g_sessions[0].owner = (void *)0x8811u;
+        g_sessions[0].session = (void *)0x8888u;
+        vfs_put("/vfs/wcp_server.ready", "", 0u);
+        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
+        if (wcp_is_mdns_ready() != 1)
+            return -83;
+
+        int td_before = g_mock_td_calls;
+        uint32_t same_before = __atomic_load_n(&g_td_same_total, __ATOMIC_ACQUIRE);
+        size_t log_pos = blf->len;
+        g_reenter_same_rc = -999;
+        g_use_alt_errno = 0;
+        g_mock_td_reenter_fn = mock_td_reenter_same;
+        int rc_outer = AirPlayReceiverSessionTearDown((void *)0x8888u, NULL, (uintptr_t)(intptr_t)-6753, NULL);
+        g_mock_td_reenter_fn = NULL;
+        blf->data[blf->len] = '\0';
+        if (rc_outer != 0 || g_reenter_same_rc != 0 ||
+            g_mock_td_calls != td_before + 1 ||
+            __atomic_load_n(&g_td_same_total, __ATOMIC_ACQUIRE) != same_before + 1u ||
+            __atomic_load_n(&g_mdns_registered, __ATOMIC_ACQUIRE) != 0 ||
+            vfs_find("/vfs/wcp_server.ready") != NULL ||
+            wcp_is_mdns_ready() != 0 ||
+            strstr((const char *)(blf->data + log_pos), "TEARDOWN_DEDUP kind=same count=1") == NULL)
+            return -84;
+
+        /* 11b. Cross-thread concurrent reentry waits for owner & does not call stock TearDown */
+        memset(g_teardown_slots, 0, sizeof(g_teardown_slots));
+        g_teardown_slots[0].session = (void *)0x9999u;
+        g_teardown_slots[0].owner = (void *)&g_errno_val;
+        g_teardown_slots[0].in_progress = 1;
+        g_teardown_slots[0].gen = 42u;
+        td_before = g_mock_td_calls;
+        uint32_t cross_before = __atomic_load_n(&g_td_cross_total, __ATOMIC_ACQUIRE);
+        log_pos = blf->len;
+        g_usleep_test_calls = 0;
+        g_usleep_last_arg = 0u;
+        g_mock_usleep_fn = mock_usleep_finish_slot0;
+        g_use_alt_errno = 1;
+        int rc_cross = AirPlayReceiverSessionTearDown((void *)0x9999u, NULL, 0u, (void *)(uintptr_t)0xdeadbeefu);
+        g_use_alt_errno = 0;
+        g_mock_usleep_fn = NULL;
+        blf->data[blf->len] = '\0';
+        if (rc_cross != 0 || g_mock_td_calls != td_before ||
+            g_usleep_test_calls != 3 || g_usleep_last_arg != 2000u ||
+            __atomic_load_n(&g_td_cross_total, __ATOMIC_ACQUIRE) != cross_before + 1u ||
+            strstr((const char *)(blf->data + log_pos), "TEARDOWN_DEDUP kind=cross waited_ms=") == NULL ||
+            strstr((const char *)(blf->data + log_pos), "timeout=0") == NULL)
+            return -85;
+
+        /* 11c. Cross-thread bounded timeout exits cleanly after 2000 ms without calling stock TearDown */
+        memset(g_teardown_slots, 0, sizeof(g_teardown_slots));
+        g_teardown_slots[0].session = (void *)0x999au;
+        g_teardown_slots[0].owner = (void *)&g_errno_val;
+        g_teardown_slots[0].in_progress = 1;
+        g_teardown_slots[0].gen = 43u;
+        td_before = g_mock_td_calls;
+        log_pos = blf->len;
+        g_usleep_test_calls = 0;
+        g_mock_usleep_fn = mock_usleep_advance_timeout;
+        g_use_alt_errno = 1;
+        int rc_to = AirPlayReceiverSessionTearDown((void *)0x999au, NULL, 0u, (void *)(uintptr_t)0xdeadbeefu);
+        g_use_alt_errno = 0;
+        g_mock_usleep_fn = NULL;
+        memset(g_teardown_slots, 0, sizeof(g_teardown_slots));
+        blf->data[blf->len] = '\0';
+        if (rc_to != 0 || g_mock_td_calls != td_before ||
+            strstr((const char *)(blf->data + log_pos), "TEARDOWN_DEDUP kind=cross waited_ms=") == NULL ||
+            strstr((const char *)(blf->data + log_pos), "timeout=1") == NULL)
+            return -86;
+
+        /* 11d. Full teardown with m == NULL still resets g_mdns_registered and unlinks wcp_server.ready */
+        vfs_put("/vfs/wcp_server.ready", "", 0u);
+        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
+        if (AirPlayReceiverSessionTearDown((void *)0xaa00u, NULL, 0u, NULL) != 0 ||
+            __atomic_load_n(&g_mdns_registered, __ATOMIC_ACQUIRE) != 0 ||
+            vfs_find("/vfs/wcp_server.ready") != NULL)
+            return -87;
+    }
+
+    /* 12. Group B P1-b: wcp_is_mdns_ready() + wcp_ctrl_tick_once() readiness gate & -65563 breaker */
+    {
+        g_test_si_managed = "1";
+        /* 12a. wcp_is_mdns_ready() requires BOTH g_mdns_registered and wcp_server.ready */
+        (void)unlink("/vfs/wcp_server.ready");
+        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
+        if (wcp_is_mdns_ready() != 0)
+            return -88;
+        vfs_put("/vfs/wcp_server.ready", "", 0u);
+        __atomic_store_n(&g_mdns_registered, 0, __ATOMIC_RELEASE);
+        if (wcp_is_mdns_ready() != 0)
+            return -89;
+        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
+        if (wcp_is_mdns_ready() != 1)
+            return -90;
+
+        /* 12b. is_mdns_ready_fn() == 0 pauses dial & discovery and logs WCP_CTRL_PAUSED_NOT_READY once */
+        static const uint8_t k_peer6_b[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+        vfs_put("/vfs/sta.ready", "", 0u);
+        vfs_put("/vfs/auth_peer.bin", k_peer6_b, sizeof(k_peer6_b));
+        (void)unlink("/vfs/wcp_bt_dial.req");
+        (void)unlink("/vfs/wcp_manual_disc.flag");
+        (void)unlink("/vfs/wired_carplay.active");
+
+        struct wcp_ctrl_client_ops cops;
+        memset(&cops, 0, sizeof(cops));
+        cops.log_fn = mock_ctrl_log;
+        cops.is_mdns_ready_fn = mock_ctrl_is_ready;
+        cops.has_active_ctrl_fn = mock_ctrl_has_active;
+
+        struct wcp_ctrl_loop_state st;
+        memset(&st, 0, sizeof(st));
+        st.start_ms = 0u;
+        uint64_t dev_id = 0x02aabb112233ULL;
+        g_mock_ctrl_active = 0;
+        g_mock_ctrl_ready = 0;
+        g_mock_ctrl_disc_rc = 0;
+        g_mock_ctrl_disc_calls = 0;
+        g_mock_ctrl_not_ready_logs = 0;
+        g_mock_ctrl_mdns_down_logs = 0;
+        g_mock_ctrl_dial_logs = 0;
+
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 5000u, mock_ctrl_discover) != 1u ||
+            wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 25000u, mock_ctrl_discover) != 1u)
+            return -91;
+        if (vfs_find("/vfs/wcp_bt_dial.req") != NULL ||
+            g_mock_ctrl_disc_calls != 0 ||
+            g_mock_ctrl_not_ready_logs != 1 ||
+            g_mock_ctrl_dial_logs != 0)
+            return -92;
+
+        /* Recovery when is_mdns_ready_fn() returns 1 */
+        g_mock_ctrl_ready = 1;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 26000u, mock_ctrl_discover) != 0u ||
+            vfs_find("/vfs/wcp_bt_dial.req") != NULL ||
+            g_mock_ctrl_disc_calls != 1)
+            return -93;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 27600u, mock_ctrl_discover) != 2u ||
+            vfs_find("/vfs/wcp_bt_dial.req") == NULL ||
+            g_mock_ctrl_disc_calls != 2 ||
+            g_mock_ctrl_dial_logs != 1)
+            return -94;
+
+        /* 12c. discover_fn() == -1 triggers -65563 circuit breaker & stops dial/browse */
+        (void)unlink("/vfs/wcp_bt_dial.req");
+        memset(&st, 0, sizeof(st));
+        st.start_ms = 0u;
+        g_mock_ctrl_disc_rc = -1;
+        g_mock_ctrl_disc_calls = 0;
+        g_mock_ctrl_mdns_down_logs = 0;
+        g_mock_ctrl_dial_logs = 0;
+
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 500u, mock_ctrl_discover) != 2u ||
+            st.mdns_down != 1 || g_mock_ctrl_disc_calls != 1 || g_mock_ctrl_mdns_down_logs != 1 ||
+            vfs_find("/vfs/wcp_bt_dial.req") != NULL)
+            return -95;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 5000u, mock_ctrl_discover) != 2u ||
+            wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 25000u, mock_ctrl_discover) != 2u ||
+            g_mock_ctrl_disc_calls != 1 || g_mock_ctrl_mdns_down_logs != 1 ||
+            g_mock_ctrl_dial_logs != 0 || vfs_find("/vfs/wcp_bt_dial.req") != NULL)
+            return -96;
+
+        /* Recovery path A: has_active_ctrl_fn() == 1 clears mdns_down */
+        g_mock_ctrl_active = 1;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 26000u, mock_ctrl_discover) != 2u ||
+            st.mdns_down != 0)
+            return -97;
+        g_mock_ctrl_active = 0;
+        g_mock_ctrl_disc_rc = 0;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 28000u, mock_ctrl_discover) != 2u ||
+            vfs_find("/vfs/wcp_bt_dial.req") == NULL ||
+            g_mock_ctrl_disc_calls != 2 || g_mock_ctrl_dial_logs != 1)
+            return -98;
+
+        /* Recovery path B: is_mdns_ready_fn() 0 -> 1 clears mdns_down */
+        (void)unlink("/vfs/wcp_bt_dial.req");
+        memset(&st, 0, sizeof(st));
+        st.start_ms = 0u;
+        g_mock_ctrl_disc_rc = -1;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 500u, mock_ctrl_discover) != 2u ||
+            st.mdns_down != 1)
+            return -99;
+        g_mock_ctrl_ready = 0;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 1000u, mock_ctrl_discover) != 1u ||
+            st.mdns_down != 0)
+            return -100;
+        g_mock_ctrl_ready = 1;
+        g_mock_ctrl_disc_rc = 0;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 3000u, mock_ctrl_discover) != 0u ||
+            vfs_find("/vfs/wcp_bt_dial.req") != NULL)
+            return -101;
+        if (wcp_ctrl_tick_once(&cops, &st, "uap0", "/vfs/auth_peer.bin", "/vfs/sta.ready",
+                               "/vfs/wcp_bt_dial.req", "/vfs/wcp_manual_disc.flag",
+                               "/vfs/wired_carplay.active", &dev_id, 4600u, mock_ctrl_discover) != 2u ||
+            vfs_find("/vfs/wcp_bt_dial.req") == NULL)
+            return -101;
+    }
+
+    /* 13. Group B P2: WCP_CONN_CLOSE extended diagnostic fields (age_ms, modes, fb, td_cross, td_same) */
+    {
+        g_test_si_managed = "1";
+        struct vfile *plf = vfs_find("/vfs/wcp.log");
+        if (!plf)
+            return -102;
+        int (*saved_open)(void *) = g_del.open;
+        int (*saved_handle)(void *, void *) = g_del.handle;
+        g_del.open = mock_del_open;
+        g_del.handle = mock_del_handle;
+
+        /* 13a. Quiet connection close: modes=0 fb=0 td_cross=0 td_same=0 */
+        uint8_t conn1[0x200];
+        memset(conn1, 0, sizeof(conn1));
+        write_u32(conn1, CP210_CONN_SOCK, 31u);
+        g_test_clock_sec = 500;
+        if (hooked_delegate_open(conn1) != 0)
+            return -103;
+        g_test_clock_sec = 507;
+        size_t p2_pos = plf->len;
+        hooked_delegate_finalize(conn1);
+        plf->data[plf->len] = '\0';
+        if (strstr((const char *)(plf->data + p2_pos),
+                   "WCP_CONN_CLOSE fd=31 age_ms=7000 modes=0 fb=0 td_cross=0 td_same=0") == NULL)
+            return -104;
+
+        /* 13b. Connection with modesChanged + feedback + 1 cross + 1 same teardown reentry */
+        uint8_t conn2[0x200];
+        memset(conn2, 0, sizeof(conn2));
+        write_u32(conn2, CP210_CONN_SOCK, 32u);
+        g_test_clock_sec = 600;
+        if (hooked_delegate_open(conn2) != 0)
+            return -105;
+
+        struct fk_dict modes_cmd;
+        memset(&modes_cmd, 0, sizeof(modes_cmd));
+        modes_cmd.tag = FK_TYPE_DICT;
+        modes_cmd.items[0].key = "type";
+        modes_cmd.items[0].ptr_val = (void *)"modesChanged";
+        modes_cmd.count = 1u;
+
+        int saw_modes = 0;
+        if (handle_inbound_iap_command_ex((const uint8_t *)&modes_cmd, (uint32_t)sizeof(modes_cmd),
+                                          0, &saw_modes) != 0 ||
+            saw_modes != 1)
+            return -106;
+
+        struct ctrl_slot *s2 = acquire_ctrl_by_conn(conn2);
+        if (!s2)
+            return -107;
+        s2->seen_modes_changed = saw_modes;
+        s2->seen_feedback = 1;
+        pthread_mutex_unlock(&s2->io_lock);
+
+        /* Trigger 1 same + 1 cross teardown reentry during conn2 */
+        g_mock_td_reenter_fn = mock_td_reenter_same;
+        g_use_alt_errno = 0;
+        (void)AirPlayReceiverSessionTearDown((void *)0xbb01u, NULL, 0u, NULL);
+        g_mock_td_reenter_fn = NULL;
+
+        memset(g_teardown_slots, 0, sizeof(g_teardown_slots));
+        g_teardown_slots[0].session = (void *)0xbb02u;
+        g_teardown_slots[0].owner = (void *)&g_errno_val;
+        g_teardown_slots[0].in_progress = 1;
+        g_teardown_slots[0].gen = 77u;
+        g_usleep_test_calls = 0;
+        g_mock_usleep_fn = mock_usleep_finish_slot0;
+        g_use_alt_errno = 1;
+        (void)AirPlayReceiverSessionTearDown((void *)0xbb02u, NULL, 0u, NULL);
+        g_use_alt_errno = 0;
+        g_mock_usleep_fn = NULL;
+
+        g_test_clock_sec = 612;
+        p2_pos = plf->len;
+        hooked_delegate_finalize(conn2);
+        plf->data[plf->len] = '\0';
+        g_del.open = saved_open;
+        g_del.handle = saved_handle;
+        if (strstr((const char *)(plf->data + p2_pos),
+                   "WCP_CONN_CLOSE fd=32 age_ms=12000 modes=1 fb=1 td_cross=1 td_same=1") == NULL)
+            return -108;
     }
     g_test_si_managed = NULL;
 

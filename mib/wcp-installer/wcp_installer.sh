@@ -8,7 +8,7 @@ export LC_ALL PATH
 unset LD_PRELOAD
 
 WCP_ROOT=${WCP_ROOT:-}
-EXPECTED_TRAIN=MHI2_CN_AU37x_P0916
+ALLOWED_TRAINS='MHI2_CN_AU37x_P0916 MHI2_CN_AU37x_P1003'
 
 STOCK_SHA_btstack=d66bb2b5995a0034953f3b7f514c97a1bb0ec6d8
 STOCK_SHA_smartphone_integrator=53d46e8e033e6526f2081f7110fc0ae76bc11752
@@ -259,16 +259,17 @@ check_firmware_lock() {
     train_match=missing
     for tf in "${WCP_ROOT}/net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt" "${WCP_ROOT}/mnt/efs-persist/SWDL/CachedTrain.txt"; do
         if [ -r "$tf" ]; then
-            if grep -Fq "$EXPECTED_TRAIN" "$tf" 2>/dev/null; then
-                train_match=yes
-                log_msg "Firmware train lock : PASS ($tf)"
-                return 0
-            else
-                train_match=no
-            fi
+            for cand_train in $ALLOWED_TRAINS; do
+                if grep -Fq "$cand_train" "$tf" 2>/dev/null; then
+                    train_match=yes
+                    log_msg "Firmware train lock : PASS ($cand_train in $tf)"
+                    return 0
+                fi
+            done
+            train_match=no
         fi
     done
-    log_msg "P0916 ERROR: firmware train lock failed (status=$train_match, expected=$EXPECTED_TRAIN)."
+    log_msg "P0916 ERROR: firmware train lock failed (status=$train_match, expected=$ALLOWED_TRAINS)."
     return 1
 }
 

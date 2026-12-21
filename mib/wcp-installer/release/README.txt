@@ -1,5 +1,5 @@
 ================================================================================
-Audi MHI2 CN P0916 Native Wireless CarPlay - v0.1.0-beta.1 (Pre-release)
+Audi MHI2 CN P0916 Native Wireless CarPlay - v0.1.0-beta.2 (Pre-release)
 ================================================================================
 
 [简体中文说明在前 | English Instructions Follow Below]
@@ -20,12 +20,17 @@ Audi MHI2 CN P0916 Native Wireless CarPlay - v0.1.0-beta.1 (Pre-release)
    - 一旦继续操作，即视为您已知晓并同意自行承担全部风险。
    - 安装前请务必通过 M.I.B. 对车机进行完整原厂备份！
 
-3. 唯一适用固件与维护边界：
-   - 本发布包仅适配国行奥迪经典 Harman MHI2（NVIDIA Tegra / QNX 6.5 ARM32）：
-     MHI2_CN_AU37x_P0916（MU0916）。
-   - 安装器启动时严格校验 CachedTrain.txt 与三份原厂程序 SHA-1，其余固件将自动拒绝安装。
-   - 作者仅维护国行 MHI2_CN_AU37x_P0916；其余经典 MHI2 固件暂无适配计划（无 ETA），欢迎社区
-     开发者 Fork 或提交 PR。不支持高通 MHI2Q_*、MHIG_*、MST2_* 与 MH2P_*。
+3. 适用固件与维护边界：
+   - 本发布包适配国行奥迪经典 Harman MHI2（NVIDIA Tegra / QNX 6.5 ARM32）：
+     * 主线维护与实车验证固件：MHI2_CN_AU37x_P0916（MU0916）；
+     * 同源白名单固件：MHI2_CN_AU37x_P1003（MU0916）—— 经离线逐字节核验，其 5 份核心业务
+       程序与原厂依赖均与 P0916 100% 逐字节一致，已纳入安装器 CachedTrain.txt 白名单（作者
+       本人暂无 P1003 实车，尚未完成实车验证；底层仍严格执行三份原厂程序 SHA-1 门禁，欢迎
+       P1003 车主先完成 M.I.B. 完整原厂备份后实车测试反馈）。
+   - 安装器启动时严格校验 CachedTrain.txt 白名单与三份原厂程序 SHA-1，其余固件将自动拒绝安装。
+   - 作者仅维护国行 MHI2_CN_AU37x_P0916（及核心二进制 100% 同源的 MHI2_CN_AU37x_P1003）；
+     其余经典 MHI2 固件暂无适配计划（无 ETA），欢迎社区开发者 Fork 或提交 PR。不支持高通
+     MHI2Q_*、MHIG_*、MST2_* 与 MH2P_*。
 
 --------------------------------------------------------------------------------
 一、前置条件
@@ -36,7 +41,7 @@ Audi MHI2 CN P0916 Native Wireless CarPlay - v0.1.0-beta.1 (Pre-release)
 4. iPhone 已与车机完成原厂经典蓝牙（HFP / A2DP）配对；
 5. 如需 Audi Virtual Cockpit（虚拟座舱）仪表地图、曲目/1 Hz 进度、专辑封面、信号格、
    3D 转向箭头（RGI）与双向控话，建议提前安装 chefranov/mhi2-au37x-carplay >= v1.1.15
-   （可选，未装仪表补丁时中控主屏无线 CarPlay 与全路音频照常工作）。
+   （已验证兼容至 v1.1.17；可选，未装仪表补丁时中控主屏无线 CarPlay 与全路音频照常工作）。
 
 --------------------------------------------------------------------------------
 二、压缩包内容与完整性校验（共 28 个文件，零原厂二进制）
@@ -126,15 +131,22 @@ English Guide
      you assume all risk. Always create a full M.I.B. OEM backup beforehand.
 
 3. TARGET FIRMWARE & PREREQUISITES:
-   - Strictly locked to CN Audi classic Harman MHI2 (NVIDIA Tegra, QNX 6.5 ARM32):
-     MHI2_CN_AU37x_P0916 (MU0916) via CachedTrain.txt and OEM ELF SHA-1 hashes.
-   - Maintainer scope: only CN P0916 is maintained; other classic Tegra MHI2 trains
-     have no ETA (community Forks/PRs are welcome). MHI2Q_*, MHIG_*, MST2_*, and MH2P_*
-     are NOT supported.
+   - Strictly locked via CachedTrain.txt allowlist and OEM ELF SHA-1 hashes to CN Audi
+     classic Harman MHI2 (NVIDIA Tegra, QNX 6.5 ARM32):
+     * Primary real-vehicle-verified target: MHI2_CN_AU37x_P0916 (MU0916);
+     * Sibling allowlisted target: MHI2_CN_AU37x_P1003 (MU0916) — offline byte-for-byte
+       comparison confirmed its 5 core OEM binaries and factory dependencies match P0916
+       100% byte-for-byte. Not yet real-vehicle tested by the author; all three OEM ELF
+       SHA-1 locks remain strictly enforced (create a full M.I.B. backup first; feedback
+       from P1003 owners is welcome).
+   - Maintainer scope: only CN P0916 (and byte-identical sibling P1003) is maintained;
+     other classic Tegra MHI2 trains have no ETA (community Forks/PRs are welcome).
+     MHI2Q_*, MHIG_*, MST2_*, and MH2P_* are NOT supported.
    - Prerequisites: (a) Factory onboard Wi-Fi AP (uap0) working, (b) OEM wired USB
      CarPlay activated and working, (c) M.I.B. installed with a stock backup,
      (d) iPhone already paired via OEM Classic Bluetooth, (e) optional but recommended:
-     chefranov/mhi2-au37x-carplay >= v1.1.15 for full Virtual Cockpit integration.
+     chefranov/mhi2-au37x-carplay >= v1.1.15 (verified up to v1.1.17) for full Virtual
+     Cockpit integration.
 
 4. VERIFY ARCHIVE & INSTALL VIA M.I.B. (4 ACTIONS):
    - Verify SHA256SUMS.txt before copying:

@@ -166,7 +166,7 @@ static int wcp_is_live_critical_msg(const char *msg)
         "WCP_FP_", "ALTSCREEN_RELAY_", "SI_IAP2_", "WCP_CONN_",
         "WCP_CTRL_RX_ERR", "WCP_CTRL_TX_ERR", "WCP_EV_TX_ERR",
         "AUDIO_RELAY_START_ERR", "AUDIO_RX_AUTH_FAIL", "SCREEN_AUTH_FAIL",
-        "WCP_CTRL_PAUSED_WIRED"
+        "WCP_CTRL_PAUSED_WIRED", "WCP_CTRL_PAUSED_NOT_READY", "WCP_CTRL_PAUSED_MDNS_DOWN"
     };
     if (!msg)
         return 0;
@@ -206,6 +206,18 @@ static uint32_t u32_divmod(uint32_t num, uint32_t den, uint32_t *rem_out)
     if (rem_out)
         *rem_out = r;
     return q;
+}
+
+static uint64_t wcp_monotonic_ms(void)
+{
+    struct qnx_timespec ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 0;
+    if (clock_gettime(QNX_CLOCK_MONOTONIC, &ts) != 0)
+        return 0ULL;
+    uint32_t sec = ts.tv_sec >= 0 ? (uint32_t)ts.tv_sec : 0u;
+    uint32_t ns = ts.tv_nsec >= 0 ? (uint32_t)ts.tv_nsec : 0u;
+    return (uint64_t)sec * 1000ULL + (uint64_t)u32_divmod(ns, 1000000u, NULL);
 }
 
 static size_t wcp_file_size_bytes(const char *path)
@@ -1097,14 +1109,21 @@ static void wcp_set_manual_disc(int active)
     }
 }
 
+static const char *wcp_server_ready_path(void)
+{
+    const char *path = getenv("P0916_WCP_SERVER_READY_PATH");
+    if (!path || path[0] == '\0')
+        path = getenv("P0916_WCP_READY_FILE");
+    if (!path || path[0] == '\0')
+        path = "/ramdisk/p0916-btstack-trial/wcp_server.ready";
+    return path;
+}
+
 static void wcp_clear_server_ready(void)
 {
     if (!is_wcp_wireless_dio())
         return;
-    const char *path = getenv("P0916_WCP_SERVER_READY_PATH");
-    if (!path || path[0] == '\0')
-        path = "/ramdisk/p0916-btstack-trial/wcp_server.ready";
-    (void)unlink(path);
+    (void)unlink(wcp_server_ready_path());
 }
 
 static qnx_pthread_mutex_t g_dio_lock = QNX_PTHREAD_MUTEX_INITIALIZER;
@@ -1537,7 +1556,13 @@ static volatile int g_mdns_registered = 0;
 
 static int wcp_is_mdns_ready(void)
 {
-    return __atomic_load_n(&g_mdns_registered, __ATOMIC_ACQUIRE);
+    if (!__atomic_load_n(&g_mdns_registered, __ATOMIC_ACQUIRE))
+        return 0;
+    qnx_FILE *fp = fopen(wcp_server_ready_path(), "rb");
+    if (!fp)
+        return 0;
+    (void)fclose(fp);
+    return 1;
 }
 
 static uint64_t wcp_fallback_dev_id(void)
@@ -1563,15 +1588,13 @@ WCP_EXPORT int DNSServiceRegister(void **sdRef, uint32_t flags, uint32_t ifIdx, 
             (unsigned)txtLen, rc);
     if (is_wcp_wireless_dio() && rc == 0) {
         wcp_set_airplay_active(0);
-        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
-        const char *ready_path = getenv("P0916_WCP_READY_FILE");
-        if (!ready_path || !ready_path[0])
-            ready_path = "/ramdisk/p0916-btstack-trial/wcp_server.ready";
+        const char *ready_path = wcp_server_ready_path();
         qnx_FILE *rf = fopen(ready_path, "wb");
         if (rf) {
             fclose(rf);
             wcp_log("WCP_READY_MARKER_SET");
         }
+        __atomic_store_n(&g_mdns_registered, 1, __ATOMIC_RELEASE);
         struct wcp_ctrl_client_ops ops;
         memset(&ops, 0, sizeof(ops));
         ops.log_fn = wcp_log;
@@ -2077,6 +2100,25 @@ static int audio_begin(const struct audio_ticket *t, qnx_pthread_mutex_t *dir_lo
     return valid;
 }
 
+/* ---------------- Full teardown concurrency serialization ---------------- */
+
+#define WCP_MAX_TD_SLOTS 4u
+
+struct wcp_teardown_slot {
+    void *session;
+    void *owner;
+    int in_progress;
+    uint32_t gen;
+    uint32_t cross_reentries;
+    uint32_t same_reentries;
+};
+
+static qnx_pthread_mutex_t g_teardown_lock = QNX_PTHREAD_MUTEX_INITIALIZER;
+static struct wcp_teardown_slot g_teardown_slots[WCP_MAX_TD_SLOTS];
+static uint32_t g_teardown_gen = 0u;
+static volatile uint32_t g_td_cross_total = 0u;
+static volatile uint32_t g_td_same_total = 0u;
+
 /* ---------------- Control connection registry & HTTP encryption ---------------- */
 
 struct ctrl_slot {
@@ -2087,25 +2129,30 @@ struct ctrl_slot {
     int fd;
     wcp_pair_conn *pair;
     int commit_pending;
+    uint64_t open_ms;
+    int seen_modes_changed;
+    int seen_feedback;
+    uint32_t open_td_cross;
+    uint32_t open_td_same;
 };
 
 static struct ctrl_slot g_ctrls[WCP_MAX_CTRL] = {
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
-    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0 },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
+    { QNX_PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL, -1, NULL, 0, 0ULL, 0, 0, 0u, 0u },
 };
 static qnx_pthread_mutex_t g_ctrl_lock = QNX_PTHREAD_MUTEX_INITIALIZER;
 
@@ -2446,6 +2493,9 @@ static int hooked_delegate_open(void *conn)
 
     int fd = (int)read_u32(conn, CP210_CONN_SOCK);
     void *owner = read_ptr(conn, CP210_CONN_OWNER);
+    uint64_t open_ms = wcp_monotonic_ms();
+    uint32_t td_cross_snap = __atomic_load_n(&g_td_cross_total, __ATOMIC_ACQUIRE);
+    uint32_t td_same_snap = __atomic_load_n(&g_td_same_total, __ATOMIC_ACQUIRE);
 
     pthread_mutex_lock(&g_ctrl_lock);
     unsigned idx = 0u;
@@ -2459,6 +2509,11 @@ static int hooked_delegate_open(void *conn)
         g_ctrls[idx].fd = fd;
         g_ctrls[idx].pair = pc;
         g_ctrls[idx].commit_pending = 0;
+        g_ctrls[idx].open_ms = open_ms;
+        g_ctrls[idx].seen_modes_changed = 0;
+        g_ctrls[idx].seen_feedback = 0;
+        g_ctrls[idx].open_td_cross = td_cross_snap;
+        g_ctrls[idx].open_td_same = td_same_snap;
         pthread_mutex_unlock(&g_ctrls[idx].io_lock);
     }
     pthread_mutex_unlock(&g_ctrl_lock);
@@ -2486,12 +2541,22 @@ static void hooked_delegate_finalize(void *conn)
     int closed_fd = -1;
     int any_active = 0;
     void *closed_owner = NULL;
+    uint64_t closed_open_ms = 0ULL;
+    int closed_modes = 0;
+    int closed_fb = 0;
+    uint32_t closed_open_td_cross = 0u;
+    uint32_t closed_open_td_same = 0u;
     pthread_mutex_lock(&g_ctrl_lock);
     for (unsigned i = 0u; i < WCP_MAX_CTRL; ++i) {
         if (g_ctrls[i].used && g_ctrls[i].conn == conn) {
             pthread_mutex_lock(&g_ctrls[i].io_lock);
             closed_fd = g_ctrls[i].fd;
             closed_owner = g_ctrls[i].owner;
+            closed_open_ms = g_ctrls[i].open_ms;
+            closed_modes = g_ctrls[i].seen_modes_changed;
+            closed_fb = g_ctrls[i].seen_feedback;
+            closed_open_td_cross = g_ctrls[i].open_td_cross;
+            closed_open_td_same = g_ctrls[i].open_td_same;
             wcp_pair_conn_free(g_ctrls[i].pair);
             g_ctrls[i].used = 0;
             g_ctrls[i].conn = NULL;
@@ -2499,6 +2564,11 @@ static void hooked_delegate_finalize(void *conn)
             g_ctrls[i].fd = -1;
             g_ctrls[i].pair = NULL;
             g_ctrls[i].commit_pending = 0;
+            g_ctrls[i].open_ms = 0ULL;
+            g_ctrls[i].seen_modes_changed = 0;
+            g_ctrls[i].seen_feedback = 0;
+            g_ctrls[i].open_td_cross = 0u;
+            g_ctrls[i].open_td_same = 0u;
             pthread_mutex_unlock(&g_ctrls[i].io_lock);
         } else if (g_ctrls[i].used) {
             any_active = 1;
@@ -2513,8 +2583,15 @@ static void hooked_delegate_finalize(void *conn)
         if (!any_active)
             wcp_iap_cmd_stop();
     }
-    if (closed_fd >= 0)
-        wcp_log("WCP_CONN_CLOSE fd=%d", closed_fd);
+    if (closed_fd >= 0) {
+        uint64_t now_ms = wcp_monotonic_ms();
+        uint64_t age_ms = (now_ms >= closed_open_ms) ? (now_ms - closed_open_ms) : 0ULL;
+        uint32_t td_cross = __atomic_load_n(&g_td_cross_total, __ATOMIC_ACQUIRE) - closed_open_td_cross;
+        uint32_t td_same = __atomic_load_n(&g_td_same_total, __ATOMIC_ACQUIRE) - closed_open_td_same;
+        wcp_log("WCP_CONN_CLOSE fd=%d age_ms=%llu modes=%d fb=%d td_cross=%u td_same=%u",
+                closed_fd, (unsigned long long)age_ms, closed_modes, closed_fb,
+                (unsigned)td_cross, (unsigned)td_same);
+    }
     if (g_del.finalize)
         g_del.finalize(conn);
 }
@@ -2553,7 +2630,8 @@ static void log_parsed_command_summary(const void *dict, const char *cmd_type)
     }
 }
 
-static int handle_inbound_iap_command(const uint8_t *bp, uint32_t blen, int intercept_iap)
+static int handle_inbound_iap_command_ex(const uint8_t *bp, uint32_t blen, int intercept_iap,
+                                         int *saw_modes_changed_out)
 {
     if (!bp || blen == 0u || !g_syms.cf_mut_ready)
         return 0;
@@ -2564,6 +2642,8 @@ static int handle_inbound_iap_command(const uint8_t *bp, uint32_t blen, int inte
     int handled = 0;
     char cmd_type[40];
     if (cf_dict_get_cstr_str(dict, "type", cmd_type, sizeof(cmd_type)) == 0) {
+        if (saw_modes_changed_out && strcmp(cmd_type, "modesChanged") == 0)
+            *saw_modes_changed_out = 1;
         if (intercept_iap && strcmp(cmd_type, "iAPSendMessage") == 0) {
             void *params = cf_dict_get_str_key(dict, "params");
             void *dval = params ? cf_dict_get_str_key(params, "data") : NULL;
@@ -2589,6 +2669,11 @@ static int handle_inbound_iap_command(const uint8_t *bp, uint32_t blen, int inte
     }
     g_syms.cf_rel(dict);
     return handled;
+}
+
+static __attribute__((unused)) int handle_inbound_iap_command(const uint8_t *bp, uint32_t blen, int intercept_iap)
+{
+    return handle_inbound_iap_command_ex(bp, blen, intercept_iap, NULL);
 }
 
 static int send_command_ok_response(void *conn, void *req_msg)
@@ -2717,6 +2802,8 @@ static int hooked_delegate_handle(void *conn, void *msg)
     int is_post = span_eq(mptr, mlen, "POST");
     int is_enc_cmd = (enc != 0 && is_post && url_matches_path(uptr, ulen, "/command"));
     int is_enc_fb = (enc != 0 && is_post && url_matches_path(uptr, ulen, "/feedback"));
+    if (slot && is_post && url_matches_path(uptr, ulen, "/feedback"))
+        slot->seen_feedback = 1;
     wcp_log_http_req(mbuf, ubuf, blen, enc, is_enc_cmd, is_enc_fb);
 
     if (slot && slot->pair && span_eq(mptr, mlen, "POST") &&
@@ -2776,7 +2863,10 @@ static int hooked_delegate_handle(void *conn, void *msg)
     }
 
     if (span_eq(mptr, mlen, "POST") && url_matches_path(uptr, ulen, "/command") && bp && blen > 0u) {
-        int iap_handled = handle_inbound_iap_command(bp, blen, enc && is_wcp_wireless_dio());
+        int saw_modes = 0;
+        int iap_handled = handle_inbound_iap_command_ex(bp, blen, enc && is_wcp_wireless_dio(), &saw_modes);
+        if (slot && saw_modes)
+            slot->seen_modes_changed = 1;
         if (iap_handled) {
             if (slot)
                 pthread_mutex_unlock(&slot->io_lock);
@@ -3614,6 +3704,77 @@ WCP_EXPORT int AirPlayReceiverSessionTearDown(void *session, void *request, uint
         }
     }
 
+    unsigned td_slot_idx = WCP_MAX_TD_SLOTS;
+    if (is_wcp_wireless_dio() && !partial && session != NULL) {
+        void *self = (void *)__get_errno_ptr();
+        unsigned found_idx = WCP_MAX_TD_SLOTS;
+        int is_same_thread = 0;
+        uint32_t same_cnt = 0u;
+        uint32_t found_gen = 0u;
+
+        pthread_mutex_lock(&g_teardown_lock);
+        for (unsigned i = 0u; i < WCP_MAX_TD_SLOTS; ++i) {
+            if (g_teardown_slots[i].in_progress && g_teardown_slots[i].session == session) {
+                found_idx = i;
+                if (g_teardown_slots[i].owner == self) {
+                    is_same_thread = 1;
+                    same_cnt = ++g_teardown_slots[i].same_reentries;
+                    (void)__atomic_add_fetch(&g_td_same_total, 1u, __ATOMIC_RELEASE);
+                } else {
+                    ++g_teardown_slots[i].cross_reentries;
+                    found_gen = g_teardown_slots[i].gen;
+                    (void)__atomic_add_fetch(&g_td_cross_total, 1u, __ATOMIC_RELEASE);
+                }
+                break;
+            }
+        }
+        if (found_idx == WCP_MAX_TD_SLOTS) {
+            for (unsigned i = 0u; i < WCP_MAX_TD_SLOTS; ++i) {
+                if (!g_teardown_slots[i].in_progress) {
+                    td_slot_idx = i;
+                    g_teardown_slots[i].session = session;
+                    g_teardown_slots[i].owner = self;
+                    g_teardown_slots[i].in_progress = 1;
+                    g_teardown_slots[i].gen = ++g_teardown_gen;
+                    g_teardown_slots[i].cross_reentries = 0u;
+                    g_teardown_slots[i].same_reentries = 0u;
+                    break;
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_teardown_lock);
+
+        if (found_idx < WCP_MAX_TD_SLOTS) {
+            if (is_same_thread) {
+                wcp_log("TEARDOWN_DEDUP kind=same count=%u reason=%ld",
+                        (unsigned)same_cnt, (long)(intptr_t)reason);
+                return 0;
+            }
+            uint64_t wait_start_ms = wcp_monotonic_ms();
+            uint32_t waited_ms = 0u;
+            int timed_out = 0;
+            for (unsigned iter = 0u; iter < 1000u; ++iter) {
+                (void)usleep(2000u);
+                pthread_mutex_lock(&g_teardown_lock);
+                int still_busy = (g_teardown_slots[found_idx].in_progress &&
+                                  g_teardown_slots[found_idx].session == session &&
+                                  g_teardown_slots[found_idx].gen == found_gen);
+                pthread_mutex_unlock(&g_teardown_lock);
+                uint64_t now_ms = wcp_monotonic_ms();
+                waited_ms = (now_ms >= wait_start_ms) ? (uint32_t)(now_ms - wait_start_ms) : (iter + 1u) * 2u;
+                if (!still_busy)
+                    break;
+                if (waited_ms >= 2000u || iter + 1u >= 1000u) {
+                    timed_out = 1;
+                    break;
+                }
+            }
+            wcp_log("TEARDOWN_DEDUP kind=cross waited_ms=%u timeout=%d reason=%ld",
+                    (unsigned)waited_ms, timed_out, (long)(intptr_t)reason);
+            return 0;
+        }
+    }
+
     if (is_wcp_wireless_dio()) {
         if (!partial) {
             wcp_nightmode_watch_stop(session);
@@ -3686,8 +3847,6 @@ WCP_EXPORT int AirPlayReceiverSessionTearDown(void *session, void *request, uint
             wcp_zero_mem(m, sizeof(*m));
             __atomic_store_n(&g_bt_release_touched, 0, __ATOMIC_RELEASE);
             wcp_set_airplay_active(0);
-            if (is_wcp_wireless_dio())
-                wcp_clear_server_ready();
         } else {
             for (unsigned s = 0u; s < WCP_STREAMS; ++s) {
                 if ((tear_mask & (1u << s)) != 0u) {
@@ -3701,6 +3860,17 @@ WCP_EXPORT int AirPlayReceiverSessionTearDown(void *session, void *request, uint
         }
     }
     media_mutation_unlock();
+    if (is_done && is_wcp_wireless_dio()) {
+        wcp_clear_server_ready();
+        __atomic_store_n(&g_mdns_registered, 0, __ATOMIC_RELEASE);
+    }
+    if (td_slot_idx < WCP_MAX_TD_SLOTS) {
+        pthread_mutex_lock(&g_teardown_lock);
+        g_teardown_slots[td_slot_idx].in_progress = 0;
+        g_teardown_slots[td_slot_idx].session = NULL;
+        g_teardown_slots[td_slot_idx].owner = NULL;
+        pthread_mutex_unlock(&g_teardown_lock);
+    }
     wcp_log("TEARDOWN partial=%d mask=0x%x done=%d rc=%d req=%d reason=%ld",
             partial, (unsigned)tear_mask, is_done, rc,
             request != NULL ? 1 : 0, (long)(intptr_t)reason);

@@ -928,3 +928,27 @@ int wcp_wcfg_verify_psk(const struct wcp_sqlite_wlan_ap *ap,
         *out_pmk_match = pmk_match;
     return pmk_match ? 1 : 0;
 }
+
+void wcp_wcfg_format_uuid_v4(const uint8_t rand16[16], char out[37])
+{
+    static const char hex[] = "0123456789abcdef";
+    if (out == NULL)
+        return;
+    if (rand16 == NULL) {
+        out[0] = '\0';
+        return;
+    }
+    uint8_t b[16];
+    memcpy(b, rand16, sizeof(b));
+    b[6] = (uint8_t)((b[6] & 0x0fu) | 0x40u);
+    b[8] = (uint8_t)((b[8] & 0x3fu) | 0x80u);
+    size_t pos = 0u;
+    for (size_t i = 0u; i < 16u; ++i) {
+        if (i == 4u || i == 6u || i == 8u || i == 10u)
+            out[pos++] = '-';
+        out[pos++] = hex[(b[i] >> 4) & 0x0fu];
+        out[pos++] = hex[b[i] & 0x0fu];
+    }
+    out[pos] = '\0';
+    wcp_wcfg_zero_mem(b, sizeof(b));
+}

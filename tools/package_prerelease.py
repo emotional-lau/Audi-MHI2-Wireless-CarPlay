@@ -24,7 +24,7 @@ import test_wcp_patch
 REPO_ROOT = TOOLS_DIR.parent
 EXPECTED_LICENSE_SHA256 = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
 STOCK_ELF_NAMES = ('btstack', 'smartphone_integrator', 'connectionmanager')
-FIXED_ZIP_DT = (2026, 12, 16, 0, 0, 0)
+FIXED_ZIP_DT = (2026, 12, 21, 0, 0, 0)
 
 TEXT_ARCHIVE_FILES = {
     'README.txt',
@@ -334,7 +334,7 @@ def build_and_verify(args: argparse.Namespace) -> tuple[int, str, str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--version', default='v0.1.0-beta.1', help='Release tag/version label')
+    parser.add_argument('--version', default='v0.1.0-beta.2', help='Release tag/version label')
     parser.add_argument('--out', required=True, type=Path, help='Destination release ZIP path')
     parser.add_argument('--app-image', type=Path, default=None, help='Stock P0916 appimg path (or P0916_APPIMG env)')
     parser.add_argument('--staged-dir', type=Path, default=None, help='Optional already-staged wcp_p0916 CHECK dir')

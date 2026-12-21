@@ -223,6 +223,38 @@ static int query_scan_rows(sqlite3 *db, const struct sqlite_api *api,
     return have_best;
 }
 
+static int generate_uuid_v4_cli(void)
+{
+    uint8_t raw[16];
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0)
+        return 10;
+    size_t total = 0u;
+    unsigned tries = 0u;
+    while (total < sizeof(raw) && tries < 64u) {
+        ssize_t r = read(fd, raw + total, sizeof(raw) - total);
+        if (r <= 0) {
+            close(fd);
+            wcp_wcfg_zero_mem(raw, sizeof(raw));
+            return 10;
+        }
+        total += (size_t)r;
+        ++tries;
+    }
+    close(fd);
+    if (total != sizeof(raw)) {
+        wcp_wcfg_zero_mem(raw, sizeof(raw));
+        return 10;
+    }
+    char uuid[37];
+    wcp_wcfg_format_uuid_v4(raw, uuid);
+    wcp_wcfg_zero_mem(raw, sizeof(raw));
+    printf("%s\n", uuid);
+    fflush(stdout);
+    wcp_wcfg_zero_mem(uuid, sizeof(uuid));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *db_path = "/mnt/persist/var/fw/persistence.sqlite";
@@ -231,6 +263,7 @@ int main(int argc, char **argv)
     const char *diag_file = NULL;
     int mode_print_psk = 0;
     int mode_diag = 0;
+    int mode_gen_uuid = 0;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--db") == 0 && i + 1 < argc) {
@@ -245,10 +278,14 @@ int main(int argc, char **argv)
             mode_print_psk = 1;
         } else if (strcmp(argv[i], "--diag") == 0) {
             mode_diag = 1;
+        } else if (strcmp(argv[i], "--gen-uuid") == 0) {
+            mode_gen_uuid = 1;
         } else {
             return 9;
         }
     }
+    if (mode_gen_uuid)
+        return generate_uuid_v4_cli();
     if (!mode_print_psk && !mode_diag)
         mode_diag = 1;
 

@@ -31,6 +31,8 @@ struct wcp_ctrl_loop_state {
     int dialed_once;
     uint32_t start_ms;
     uint32_t last_dial_ms;
+    int logged_not_ready;
+    int mdns_down;
 };
 
 unsigned int wcp_ctrl_tick_once(const struct wcp_ctrl_client_ops *ops,

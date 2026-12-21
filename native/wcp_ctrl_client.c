@@ -244,6 +244,7 @@ static struct wcp_ctrl_client_ops g_ops;
 static struct dnssd_api g_dns;
 static qnx_pthread_mutex_t g_ctrl_cli_lock = QNX_PTHREAD_MUTEX_INITIALIZER;
 static int g_ctrl_cli_started = 0;
+static volatile uint32_t g_ctrl_rearm_gen = 0u;
 
 static int resolve_dnssd_api(void)
 {
@@ -596,10 +597,17 @@ static int run_one_discovery_cycle(const char *iface, const uint8_t peer_mac[6],
     if (rc != 0 || !bref) {
         if (g_ops.log_fn)
             g_ops.log_fn("WCP_CTRL_BROWSE_ERR rc=%d", rc);
+        if (rc == -65563) /* kDNSServiceErr_ServiceNotRunning */
+            return -1;
         return 0;
     }
-    (void)pump_dnssd_until(bref, 2500u, browse_stop, &bctx);
+    int prc = pump_dnssd_until(bref, 2500u, browse_stop, &bctx);
     g_dns.dealloc(bref);
+    if (prc == -65563 || bctx.err == -65563) {
+        if (g_ops.log_fn)
+            g_ops.log_fn("WCP_CTRL_BROWSE_ERR rc=-65563");
+        return -1;
+    }
 
     static int s_logged_empty = 0;
     if (bctx.count == 0u) {
@@ -698,6 +706,8 @@ unsigned int wcp_ctrl_tick_once(const struct wcp_ctrl_client_ops *ops,
         st->dialed_once = 0;
         st->logged_manual_pause = 0;
         st->logged_wired_pause = 0;
+        st->logged_not_ready = 0;
+        st->mdns_down = 0;
         st->start_ms = now_ms;
         return 2u;
     }
@@ -734,6 +744,31 @@ unsigned int wcp_ctrl_tick_once(const struct wcp_ctrl_client_ops *ops,
         st->start_ms = now_ms;
     }
 
+    if (ops->is_mdns_ready_fn && !ops->is_mdns_ready_fn()) {
+        st->dialed_once = 0;
+        st->logged_wait = 0;
+        st->mdns_down = 0;
+        st->start_ms = now_ms;
+        if (!st->logged_not_ready) {
+            st->logged_not_ready = 1;
+            if (ops->log_fn)
+                ops->log_fn("WCP_CTRL_PAUSED_NOT_READY");
+        }
+        return 1u;
+    }
+    if (st->logged_not_ready) {
+        st->logged_not_ready = 0;
+        st->mdns_down = 0;
+        st->start_ms = now_ms;
+    }
+
+    if (st->mdns_down) {
+        st->dialed_once = 0;
+        st->logged_wait = 0;
+        st->start_ms = now_ms;
+        return 2u;
+    }
+
     if ((!st->dialed_once && (now_ms - st->start_ms) >= 1500u) ||
         (st->dialed_once && (now_ms - st->last_dial_ms) >= 15000u)) {
         if (dial_file && dial_file[0] != '\0') {
@@ -761,6 +796,19 @@ unsigned int wcp_ctrl_tick_once(const struct wcp_ctrl_client_ops *ops,
 
     int ok = (discover_fn && iface) ? discover_fn(iface, peer_mac, *dev_id_io) : 0;
     wcp_zero_mem(peer_mac, sizeof(peer_mac));
+    if (ok < 0) {
+        st->dialed_once = 0;
+        st->logged_wait = 0;
+        st->start_ms = now_ms;
+        if (dial_file && dial_file[0] != '\0')
+            (void)unlink(dial_file);
+        if (!st->mdns_down) {
+            st->mdns_down = 1;
+            if (ops->log_fn)
+                ops->log_fn("WCP_CTRL_PAUSED_MDNS_DOWN");
+        }
+        return 2u;
+    }
     if (!ok && !st->dialed_once)
         return 0u;
     return ok ? 5u : 2u;
@@ -813,8 +861,19 @@ static void *wcp_ctrl_thread(void *arg)
         dev_id = g_ops.fallback_dev_id_fn();
     }
 
-    struct wcp_ctrl_loop_state st = { 0, 0, 0, 0, monotonic_ms(), 0u };
+    struct wcp_ctrl_loop_state st;
+    memset(&st, 0, sizeof(st));
+    st.start_ms = monotonic_ms();
+    uint32_t seen_rearm_gen = __atomic_load_n(&g_ctrl_rearm_gen, __ATOMIC_ACQUIRE);
     for (;;) {
+        uint32_t cur_rearm_gen = __atomic_load_n(&g_ctrl_rearm_gen, __ATOMIC_ACQUIRE);
+        if (cur_rearm_gen != seen_rearm_gen) {
+            seen_rearm_gen = cur_rearm_gen;
+            st.mdns_down = 0;
+            st.logged_not_ready = 0;
+            st.dialed_once = 0;
+            st.start_ms = monotonic_ms();
+        }
         unsigned int s = wcp_ctrl_tick_once(&g_ops, &st, iface, peer_file, sta_file, dial_file,
                                             manual_disc_file, wired_active_file, &dev_id, monotonic_ms(),
                                             run_one_discovery_cycle);
@@ -829,6 +888,7 @@ void wcp_ctrl_client_start(const struct wcp_ctrl_client_ops *ops)
     if (!ops)
         return;
     pthread_mutex_lock(&g_ctrl_cli_lock);
+    (void)__atomic_add_fetch(&g_ctrl_rearm_gen, 1u, __ATOMIC_RELEASE);
     if (!g_ctrl_cli_started) {
         g_ops = *ops;
         qnx_pthread_t tid = 0u;

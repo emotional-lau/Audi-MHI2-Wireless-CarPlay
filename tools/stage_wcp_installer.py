@@ -37,8 +37,8 @@ BINARY_SHA1 = {
     'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
     'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
     'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
-    'payload/wcp_wifi_cfg': 'f93f7693dfb7609d6b97b05735458dccdec17e71',
-    'payload/libp0916_wcp_hook.so': '959aecea85ed79caea42014b4171b21e9e73a379',
+    'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
+    'payload/libp0916_wcp_hook.so': '47abe820f61664344a9d7c74fc2cc4da9017ba81',
 }
 TEXT_FILES = (
     'wrappers/btstack.wrapper.sh', 'wrappers/smartphone_integrator.wrapper.sh',

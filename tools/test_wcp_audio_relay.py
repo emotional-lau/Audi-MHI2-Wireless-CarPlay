@@ -713,11 +713,147 @@ def test_audio_relay_host():
         print('PASS: Buffering deadlock recovery (underrun gen & startTicks==0 stall) verified')
 
 
+def test_audio_relay_oom_fd_recycle_arm():
+    from unicorn.arm_const import UC_ARM_REG_R0
+    from test_wcp_aac_arm import AudioCPU, GPR, IO
+
+    class FaultAudioCPU(AudioCPU):
+        def __init__(self, path):
+            super().__init__(path)
+            self.next_fd = 10
+            self.open_fds = set()
+            self.close_counts = {}
+            self.bound_ports = {}
+            self.fd_to_port = {}
+            self.fail_calloc = False
+            self.fail_pthread_create = False
+            self.fail_socket_on_call = None
+            self.socket_call_idx = 0
+
+        def trap(self, cpu, pc, size, user):
+            name = self.stubs[pc]
+            a, b, _n = (cpu.reg_read(reg) for reg in GPR[:3])
+            if name == 'socket':
+                idx = self.socket_call_idx
+                self.socket_call_idx += 1
+                if self.fail_socket_on_call is not None and idx == self.fail_socket_on_call:
+                    cpu.reg_write(UC_ARM_REG_R0, 0xffffffff)
+                    return
+                fd = self.next_fd
+                self.next_fd += 1
+                self.open_fds.add(fd)
+                self.close_counts[fd] = 0
+                cpu.reg_write(UC_ARM_REG_R0, fd)
+                return
+            if name == 'bind':
+                port = struct.unpack('>H', bytes(cpu.mem_read(b + 2, 2)))[0]
+                if port in self.bound_ports:
+                    cpu.reg_write(UC_ARM_REG_R0, 0xffffffff)
+                    return
+                self.bound_ports[port] = a
+                self.fd_to_port[a] = port
+                cpu.reg_write(UC_ARM_REG_R0, 0)
+                return
+            if name == 'close':
+                assert a in self.close_counts, f'closing unknown fd {a}'
+                self.close_counts[a] += 1
+                assert self.close_counts[a] == 1, f'double close on fd {a}'
+                self.open_fds.discard(a)
+                port = self.fd_to_port.pop(a, None)
+                if port is not None:
+                    self.bound_ports.pop(port, None)
+                cpu.reg_write(UC_ARM_REG_R0, 0)
+                return
+            if name == 'calloc' and self.fail_calloc:
+                cpu.reg_write(UC_ARM_REG_R0, 0)
+                return
+            if name == 'pthread_create' and self.fail_pthread_create:
+                cpu.reg_write(UC_ARM_REG_R0, 12)  # ENOMEM
+                return
+            super().trap(cpu, pc, size, user)
+
+    def init_vm():
+        vm = FaultAudioCPU(HOOK_PATH)
+        key = bytes(range(32))
+        vm.cpu.mem_write(IO, key)
+        vm.cpu.mem_write(
+            IO + 128,
+            struct.pack('<5I', *(vm.stub(n) for n in ('log', 'bind', 'recvfrom', 'sendto', 'close'))),
+        )
+        vm.call('wcp_audio_relay_init', IO + 128)
+        return vm
+
+    K_NO_MEM = (-6728) & 0xffffffff
+    K_UNKNOWN = (-6700) & 0xffffffff
+    jb = IO + 0x5000
+
+    # 1. Single-socket failure paths (ext_fd fails, then lo_fd fails)
+    vm = init_vm()
+    vm.socket_call_idx = 0
+    vm.fail_socket_on_call = 0  # ext_fd fails, lo_fd succeeds -> lo_fd closed once
+    assert vm.call('wcp_audio_relay_start', 0, 102, 0x00800000, 0, 7070, 7072, 2, jb, IO, IO) == K_UNKNOWN
+    assert not vm.open_fds and not vm.bound_ports
+
+    vm.socket_call_idx = 0
+    vm.fail_socket_on_call = 1  # ext_fd binds 7070, lo_fd fails -> ext_fd closed & 7070 released
+    assert vm.call('wcp_audio_relay_start', 0, 102, 0x00800000, 0, 7070, 7072, 2, jb, IO, IO) == K_UNKNOWN
+    assert not vm.open_fds and not vm.bound_ports
+    vm.fail_socket_on_call = None
+
+    # 2. Keep slot 1 (ALT, port 7071) active while stressing slot 0 (MAIN, port 7070)
+    assert vm.call('wcp_audio_relay_start', 1, 101, 0x00000010, 0, 7071, 7073, 2, jb, IO, IO) == 0
+    slot1_fds = set(vm.open_fds)
+    assert len(slot1_fds) == 2 and 7071 in vm.bound_ports
+
+    # 3. 100 consecutive OOM decoder creation failures each for AAC, Opus 16k, Opus 48k on exclusive port 7070
+    cases = [
+        ('AAC-LC 48k', 102, 0x00800000),
+        ('Opus 16k', 100, 0x10000000),
+        ('Opus 48k', 102, 0x40000000),
+    ]
+    for label, wire_type, wire_fmt in cases:
+        vm.fail_calloc = True
+        for attempt in range(100):
+            rc = vm.call('wcp_audio_relay_start', 0, wire_type, wire_fmt, 0, 7070, 7072, 2, jb, IO, IO)
+            assert rc == K_NO_MEM, f'{label} attempt={attempt} expected WCP_kNoMemoryErr, got {rc:#x}'
+            assert vm.open_fds == slot1_fds, f'{label} attempt={attempt} leaked FDs: {vm.open_fds - slot1_fds}'
+            assert 7070 not in vm.bound_ports, f'{label} attempt={attempt} leaked port 7070'
+        vm.fail_calloc = False
+        # Same exclusive port 7070 must immediately start cleanly after 100 OOM failures
+        assert vm.call('wcp_audio_relay_start', 0, wire_type, wire_fmt, 0, 7070, 7072, 2, jb, IO, IO) == 0
+        assert len(vm.open_fds) == 4 and 7070 in vm.bound_ports and 7071 in vm.bound_ports
+        # Normal stop + repeated stop must close slot 0 FDs exactly once and leave slot 1 untouched
+        vm.call('wcp_audio_relay_stop', 0)
+        vm.call('wcp_audio_relay_stop', 0)
+        assert vm.open_fds == slot1_fds and 7070 not in vm.bound_ports and 7071 in vm.bound_ports
+
+    vm.call('wcp_audio_relay_stop_all')
+    assert not vm.open_fds and not vm.bound_ports
+    assert len(vm.close_counts) >= 608
+    assert all(cnt == 1 for cnt in vm.close_counts.values()), 'FD close count != 1'
+
+    # 4. pthread_create failure on fresh VM closes decoder + both FDs and releases port 7070
+    vm2 = init_vm()
+    vm2.fail_pthread_create = True
+    assert vm2.call('wcp_audio_relay_start', 0, 102, 0x00800000, 0, 7070, 7072, 2, jb, IO, IO) == K_NO_MEM
+    assert not vm2.open_fds and not vm2.bound_ports
+    vm2.fail_pthread_create = False
+    assert vm2.call('wcp_audio_relay_start', 0, 102, 0x00800000, 0, 7070, 7072, 2, jb, IO, IO) == 0
+    vm2.call('wcp_audio_relay_stop_all')
+    assert not vm2.open_fds and not vm2.bound_ports
+    assert all(cnt == 1 for cnt in vm2.close_counts.values())
+    print(
+        f'PASS: ARM32 wcp_audio_relay_start OOM/sock/thread FD recycle verified '
+        f'(3x100 decoder OOM + exclusive port 7070 reuse, {len(vm.close_counts)} FDs closed 1x each)'
+    )
+
+
 def main():
     size, exports, undefs = verify_qnx65_so(HOOK_PATH)
     print(f'PASS: QNX 6.5 hook .so verified ({size} bytes, {len(exports)} exports, {len(undefs)} undefs)')
     test_arm32_aeabi_div_unicorn()
     test_audio_relay_host()
+    test_audio_relay_oom_fd_recycle_arm()
     print('ALL WCP AUDIO RELAY TESTS PASSED.')
 
 
