@@ -1,0 +1,25 @@
+#ifndef WCP_PROFILE_H
+#define WCP_PROFILE_H
+
+/* Static firmware profile selector (C and GNU Assembler compatible).
+ * Defaults to WCP_PROFILE_P0916 when no WCP_PROFILE_* macro is defined. */
+
+#if !defined(WCP_PROFILE_P0916) && !defined(WCP_PROFILE_K0730_052PROD) && !defined(WCP_PROFILE_K0730_053PROD)
+#define WCP_PROFILE_P0916 1
+#endif
+
+#if (defined(WCP_PROFILE_P0916) + defined(WCP_PROFILE_K0730_052PROD) + defined(WCP_PROFILE_K0730_053PROD)) > 1
+#error "Define at most one WCP_PROFILE_* firmware profile macro"
+#endif
+
+#if defined(WCP_PROFILE_P0916)
+#include "wcp_profile_p0916.h"
+#elif defined(WCP_PROFILE_K0730_052PROD)
+#include "wcp_profile_k0730_052prod.h"
+#elif defined(WCP_PROFILE_K0730_053PROD)
+#error "WCP_PROFILE_K0730_053PROD is reserved; complete static profile before building"
+#else
+#error "Unsupported WCP_PROFILE_* selection"
+#endif
+
+#endif /* WCP_PROFILE_H */

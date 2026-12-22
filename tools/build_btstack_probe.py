@@ -2,6 +2,7 @@
 
 import argparse
 from dataclasses import dataclass, replace
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ from p0916_arm_view import load_view
 from p0916_btstack_rfcomm_sdp_audit import BDC_LIST_WORDS, EIR_WORDS, EVM_WORDS, ME_LOCAL_BDADDR_WORDS, PEER_SECURITY_WORDS
 from p0916_iap2_identification import bluetooth_address_bytes, write_payload_header
 from p0916_rfcomm_probe_audit import verify
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 
 PAGE = 0x1000
@@ -76,7 +78,8 @@ def branch(source, target, *, link=False):
 def compile_payload(zig, destination, *, discovery_trial=False, rfcomm_trial=False,
                     detect_trial=False, link_trial=False, carplay_trial=False, control_trial=False,
                     identify_trial=False, identity_header=None, auth_cert_trial=False, auth_resp_trial=False,
-                    wifi_handover_trial=False, carplay_start_trial=False):
+                    wifi_handover_trial=False, carplay_start_trial=False, profile='p0916'):
+    prof = resolve_profile(profile)
     src = Path(__file__).resolve().parent.parent / 'native'
     wifi_handover_trial = wifi_handover_trial or carplay_start_trial
     auth_resp_trial = auth_resp_trial or wifi_handover_trial
@@ -86,7 +89,9 @@ def compile_payload(zig, destination, *, discovery_trial=False, rfcomm_trial=Fal
     carplay_trial = carplay_trial or control_trial
     transport_trial = rfcomm_trial or detect_trial or link_trial or carplay_trial
     sources = ['rfcomm_probe.c', 'bluesdk_p0916.c', 'btstack_lifecycle_discovery.c', 'btstack_hooks.S']
-    defines = ['-DP0916_RFCOMM_TRIAL'] if transport_trial else []
+    defines = [f'-D{prof.c_macro}=1']
+    if transport_trial:
+        defines.append('-DP0916_RFCOMM_TRIAL')
     if detect_trial:
         defines.append('-DP0916_IAP2_DETECT_TRIAL')
     if link_trial or carplay_trial:
@@ -116,40 +121,51 @@ def compile_payload(zig, destination, *, discovery_trial=False, rfcomm_trial=Fal
         zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
         '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
         '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
-        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-Wl,-T,{src / "btstack_probe.ld"}',
+        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-Wl,-T,{src / prof.bt.ld_relpath}',
         '-Wl,-e,p0916_start_hook', '-Wl,--no-undefined',
         *defines, *[str(src / file) for file in sources], '-o', str(destination),
     ], check=True)
 
 
 def build_candidate(btstack, payload_path, *, discovery_trial=False, peer_audit=False,
-                    auth_resp_trial=False):
-    verify(btstack)
+                    auth_resp_trial=False, profile='p0916'):
+    bt = resolve_profile(profile).bt
+    if bt.use_p0916_audit:
+        verify(btstack)
     original = load_view(btstack)
     image = original['e']
-    if peer_audit and any(image.word(address) != word for address, word in PEER_SECURITY_WORDS.items()):
+    if not bt.use_p0916_audit:
+        if sha256(image.data).hexdigest() != bt.sha256:
+            raise ValueError(f'btstack does not match audited {profile} SHA-256')
+        if struct.unpack_from('<H', image.data, 16)[0] != 2:
+            raise ValueError(f'expected {profile} fixed-address ET_EXEC input')
+        for address, expected in bt.proven_words.items():
+            actual = image.word(address)
+            if not image.in_exec(address) or actual != expected:
+                raise ValueError(f'btstack {address:#x}: expected {expected:#x}, found {actual!r}')
+    if bt.use_p0916_audit and peer_audit and any(image.word(address) != word for address, word in PEER_SECURITY_WORDS.items()):
         raise ValueError('stock RFCOMM peer or link security state ABI changed')
     if auth_resp_trial:
-        if any(image.word(address) != word for address, word in EVM_WORDS.items()):
+        if bt.use_p0916_audit and any(image.word(address) != word for address, word in EVM_WORDS.items()):
             raise ValueError('stock BlueSDK EVM task/timer ABI changed')
-        if {address: original['slots'].get(address) for address in AUTH_RESP_PLT} != AUTH_RESP_PLT:
+        if {address: original['slots'].get(address) for address in bt.auth_resp_plt} != bt.auth_resp_plt:
             raise ValueError('stock auth-response PLT entries changed')
-    if {address: original['slots'].get(address) for address in STOCK_PLT} != STOCK_PLT:
+    if {address: original['slots'].get(address) for address in bt.stock_plt} != bt.stock_plt:
         raise ValueError('stock marker-file PLT entries changed')
-    if discovery_trial and original['slots'].get(TRACE_WRITE_PLT) != 'write':
+    if discovery_trial and original['slots'].get(bt.trace_write_plt) != 'write':
         raise ValueError('stock trace-file write PLT entry changed')
-    if discovery_trial and original['slots'].get(DISCOVERY_UNLINK_PLT) != 'unlink':
+    if discovery_trial and original['slots'].get(bt.discovery_unlink_plt) != 'unlink':
         raise ValueError('stock discovery marker unlink PLT entry changed')
-    if discovery_trial and any(image.word(address) != word for address, word in ME_LOCAL_BDADDR_WORDS.items()):
+    if bt.use_p0916_audit and discovery_trial and any(image.word(address) != word for address, word in ME_LOCAL_BDADDR_WORDS.items()):
         raise ValueError('stock ME_ReadLocalBdAddr ABI changed')
-    if discovery_trial and any(image.word(address) != word for address, word in BDC_LIST_WORDS.items()):
+    if bt.use_p0916_audit and discovery_trial and any(image.word(address) != word for address, word in BDC_LIST_WORDS.items()):
         raise ValueError('stock bt+0xd00 / OS_LockStack ABI changed')
-    if image.word(START_SITE - 4) != 0xe3a03001 or image.word(START_SITE) != 0xe5c531b0:
+    if image.word(bt.start_site - 4) != 0xe3a03001 or image.word(bt.start_site) != 0xe5c531b0:
         raise ValueError('stock startup completion sequence changed')
-    if image.word(START_RESUME) != 0xe28ddf47 or image.word(STOCK_SHUTDOWN) != 0xe92d4010:
+    if image.word(bt.start_resume) != 0xe28ddf47 or image.word(bt.stock_shutdown) != 0xe92d4010:
         raise ValueError('stock continuation sequence changed')
-    stop_sites = tuple(a for a, b, k in image.a32_calls(tails=True) if b == STOCK_SHUTDOWN)
-    if stop_sites != STOP_SITES or any(image.word(pc) != branch(pc, STOCK_SHUTDOWN, link=True) for pc in STOP_SITES):
+    stop_sites = tuple(a for a, b, k in image.a32_calls(tails=True) if b == bt.stock_shutdown)
+    if stop_sites != bt.stop_sites or any(image.word(pc) != branch(pc, bt.stock_shutdown, link=True) for pc in bt.stop_sites):
         raise ValueError('stock BlueSDK shutdown call sites changed')
 
     payload = Exec(payload_path)
@@ -159,39 +175,40 @@ def build_candidate(btstack, payload_path, *, discovery_trial=False, peer_audit=
         raise ValueError('probe payload contains relocations or a dynamic table')
     symbols = {name: value for name, value, size, info, section in payload.symbol_table(payload.sections['.symtab']) if section}
     start, stop = symbols['p0916_start_hook'], symbols['p0916_stop_hook']
-    updates = [(START_SITE, start, False), *[(site, stop, True) for site in STOP_SITES]]
+    updates = [(bt.start_site, start, False), *[(site, stop, True) for site in bt.stop_sites]]
     if 'p0916_eir_hook' in symbols:
-        if not discovery_trial or any(image.word(address) != word for address, word in EIR_WORDS.items()):
+        eir_words = EIR_WORDS if bt.use_p0916_audit else bt.eir_words
+        if not discovery_trial or any(image.word(address) != word for address, word in eir_words.items()):
             raise ValueError('stock EIR buffer, continuation, or refresh ABI changed')
-        updates.append((EIR_SITE, symbols['p0916_eir_hook'], False))
+        updates.append((bt.eir_site, symbols['p0916_eir_hook'], False))
     payload_segments = read_segments(payload.data)
     if len(payload_segments) != 2:
         raise ValueError('expected separate probe executable and state segments')
     code, state = payload_segments
-    if (code.kind, code.address, code.flags, state.kind, state.address, state.flags) != (1, CODE_VA, 5, 1, STATE_VA, 6):
+    if (code.kind, code.address, code.flags, state.kind, state.address, state.flags) != (1, bt.code_va, 5, 1, bt.state_va, 6):
         raise ValueError('unexpected linked probe segments')
-    if (payload.entry != start or any(target % 4 or not CODE_VA <= target < CODE_VA + code.file_size
+    if (payload.entry != start or any(target % 4 or not bt.code_va <= target < bt.code_va + code.file_size
                                     for _, target, _ in updates)
-            or code.memory_size != code.file_size or CODE_VA + code.memory_size > STATE_VA
+            or code.memory_size != code.file_size or bt.code_va + code.memory_size > bt.state_va
             or not 0 < state.file_size <= state.memory_size <= PAGE):
         raise ValueError('invalid linked hook addresses or state size')
-    code_data = payload.at(CODE_VA, code.file_size)
-    state_data = payload.at(STATE_VA, state.file_size)
+    code_data = payload.at(bt.code_va, code.file_size)
+    state_data = payload.at(bt.state_va, state.file_size)
     if len(code_data) != code.file_size or len(state_data) != state.file_size:
         raise ValueError('probe file-backed sections are incomplete')
 
     old = read_segments(image.data)
     if [segment.kind for segment in old] != [6, 3, 1, 1, 2]:
         raise ValueError('stock program headers do not have the expected layout')
-    if max(align(segment.address + segment.memory_size) for segment in old if segment.kind == 1) > TABLE_VA:
+    if max(align(segment.address + segment.memory_size) for segment in old if segment.kind == 1) > bt.table_va:
         raise ValueError('new load segments would overlap stock memory')
 
     table_offset = align(len(image.data))
     table_size = (len(old) + 2) * PHDR.size
     state_offset = align(table_offset + PAGE + len(code_data))
-    table = replace(old[0], offset=table_offset, address=TABLE_VA, file_size=table_size, memory_size=table_size)
-    new_code = Segment(1, table_offset, TABLE_VA, TABLE_VA, PAGE + len(code_data), PAGE + len(code_data), 5, PAGE)
-    new_state = Segment(1, state_offset, STATE_VA, STATE_VA, len(state_data), state.memory_size, 6, PAGE)
+    table = replace(old[0], offset=table_offset, address=bt.table_va, file_size=table_size, memory_size=table_size)
+    new_code = Segment(1, table_offset, bt.table_va, bt.table_va, PAGE + len(code_data), PAGE + len(code_data), 5, PAGE)
+    new_state = Segment(1, state_offset, bt.state_va, bt.state_va, len(state_data), state.memory_size, 6, PAGE)
     headers = [table, *old[1:], new_code, new_state]
 
     result = bytearray(image.data)
@@ -221,7 +238,8 @@ def build_candidate(btstack, payload_path, *, discovery_trial=False, peer_audit=
 def main():
     default_zig = os.environ.get('P0916_ZIG') or os.environ.get('ZIG') or shutil.which('zig') or 'zig'
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('btstack', type=Path, help='stock P0916 file from a local backup')
+    parser.add_argument('btstack', type=Path, help='stock btstack file from a local backup')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--zig', default=default_zig, help='Zig 0.14.1 compiler executable')
     parser.add_argument('--out', required=True, type=Path, help='new candidate file in a writable work directory')
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -240,6 +258,7 @@ def main():
     parser.add_argument('--bluetooth-address', help='(deprecated/optional) no longer needed; ME_ReadLocalBdAddr reads local BT MAC')
     parser.add_argument('--expected-peer-address', help='(optional/debug) restrict btstack to a single iPhone address')
     options = parser.parse_args()
+    resolve_profile(options.profile)
     wifi_or_cp = options.iap2_wifi_handover_trial or options.iap2_carplay_start_trial
     peer_required = options.iap2_auth_resp_trial or wifi_or_cp
     if options.expected_peer_address is not None and not (options.iap2_auth_cert_trial or peer_required):
@@ -264,14 +283,16 @@ def main():
                         identity_header=identity_header,
                         auth_cert_trial=options.iap2_auth_cert_trial, auth_resp_trial=options.iap2_auth_resp_trial,
                         wifi_handover_trial=options.iap2_wifi_handover_trial,
-                        carplay_start_trial=options.iap2_carplay_start_trial)
+                        carplay_start_trial=options.iap2_carplay_start_trial,
+                        profile=options.profile)
         publish = (options.discovery_trial or options.rfcomm_trial or options.iap2_detect_trial
                    or options.iap2_link_trial or options.carplay_discovery_trial or options.iap2_control_trial
                    or options.iap2_identify_trial or options.iap2_auth_cert_trial or peer_required)
         candidate = build_candidate(options.btstack, payload,
                                     discovery_trial=publish,
                                     peer_audit=bool(options.iap2_auth_cert_trial or peer_required),
-                                    auth_resp_trial=peer_required)
+                                    auth_resp_trial=peer_required,
+                                    profile=options.profile)
         staging = Path(temp) / 'candidate'
         staging.write_bytes(candidate)
         if options.out.exists():

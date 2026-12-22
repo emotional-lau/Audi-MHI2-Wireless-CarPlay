@@ -13,6 +13,7 @@ from unicorn.arm_const import (
 
 from build_btstack_probe import PAGE, align, read_segments
 from build_cm_nosim_candidate import EXPECTED_CM_SIZE, build_cm_nosim, verify as verify_stock_cm
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 
 SENTINEL_REGS = (
@@ -21,19 +22,20 @@ SENTINEL_REGS = (
 )
 
 
-def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes):
+def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes, *, profile: str = 'p0916'):
     """Ensure candidate keeps exact ELF layout and only edits the 2 proven 4-byte instructions."""
-    if len(stock_bytes) != EXPECTED_CM_SIZE or len(candidate_bytes) != EXPECTED_CM_SIZE:
+    cm = resolve_profile(profile).cm
+    if len(stock_bytes) != cm.size or len(candidate_bytes) != cm.size:
         raise AssertionError('connectionmanager size mismatch')
     if read_segments(stock_bytes) != read_segments(candidate_bytes):
         raise AssertionError('connectionmanager program headers changed')
     if stock_bytes[24:28] != candidate_bytes[24:28]:
         raise AssertionError('connectionmanager ELF entry point changed')
     changed = [i for i, (a, b) in enumerate(zip(stock_bytes, candidate_bytes)) if a != b]
-    expected = list(range(0x328f8, 0x328fc)) + list(range(0x61060, 0x61063))
+    expected = list(cm.expected_changed_offsets)
     assert changed == expected, f'unexpected changed offsets: {[hex(x) for x in changed]}'
-    assert struct.unpack_from('<I', candidate_bytes, 0x328f8)[0] == 0xe12fff1e
-    assert struct.unpack_from('<I', candidate_bytes, 0x61060)[0] == 0xe1a00000
+    for addr, (_orig, patched) in cm.patches.items():
+        assert struct.unpack_from('<I', candidate_bytes, addr - 0x100000)[0] == patched
 
 
 def setup_cm_emu(cm_bytes: bytes):
@@ -56,8 +58,12 @@ def setup_cm_emu(cm_bytes: bytes):
     return emu, stack_base + 0x800, data_base, stub_base
 
 
-def run_path1_updatenodelist(cm_bytes: bytes, *, is_patched: bool):
-    """Simulate 0x16104c..0x161068 (DSIWLAN::updateNodeList virtual call)."""
+def run_path1_updatenodelist(cm_bytes: bytes, *, is_patched: bool, profile: str = 'p0916'):
+    """Simulate DSIWLAN::updateNodeList virtual call site."""
+    cm = resolve_profile(profile).cm
+    nop_va = next(addr for addr, (_orig, patched) in cm.patches.items() if patched == 0xe1a00000)
+    start_va = nop_va - 0x14
+    end_va = nop_va + 8
     emu, sp, data_base, stub_base = setup_cm_emu(cm_bytes)
     obj_ptr = data_base + 0x100
     vtable_ptr = data_base + 0x200
@@ -85,9 +91,9 @@ def run_path1_updatenodelist(cm_bytes: bytes, *, is_patched: bool):
             arm.reg_write(UC_ARM_REG_PC, arm.reg_read(UC_ARM_REG_LR))
 
     emu.hook_add(UC_HOOK_CODE, hook)
-    emu.emu_start(0x16104c, 0x161068, count=64)
+    emu.emu_start(start_va, end_va, count=64)
 
-    assert emu.reg_read(UC_ARM_REG_PC) == 0x161068
+    assert emu.reg_read(UC_ARM_REG_PC) == end_va
     assert emu.reg_read(UC_ARM_REG_R0) == nodelist_ptr
     assert emu.reg_read(UC_ARM_REG_SP) == sp
     for reg, val in sentinels.items():
@@ -99,14 +105,19 @@ def run_path1_updatenodelist(cm_bytes: bytes, *, is_patched: bool):
         assert vfunc_calls == [(obj_ptr, nodelist_ptr, 1)], f'unexpected stock call args: {vfunc_calls}'
 
 
-def run_path2_wlanservice_count(cm_bytes: bytes, *, is_patched: bool):
-    """Simulate 0x16e22c..0x16e238 calling 0x1328f8 (WlanService client count push)."""
+def run_path2_wlanservice_count(cm_bytes: bytes, *, is_patched: bool, profile: str = 'p0916'):
+    """Simulate WlanService client count push caller -> count_func."""
+    cm = resolve_profile(profile).cm
+    caller_va = cm.count_caller
+    func_va = cm.count_func
+    start_va = caller_va - 4
+    end_va = caller_va + 8
     emu, sp, data_base, _ = setup_cm_emu(cm_bytes)
     r6_obj = data_base + 0x100
     svc_ptr = data_base + 0x200
 
     emu.mem_write(r6_obj + 0x15c, struct.pack('<I', svc_ptr))
-    # For stock: leave [svc_ptr + 0xcc] = 0 so it hits 0x132904..0x132910 early exit cleanly,
+    # For stock: leave [svc_ptr + 0xcc] = 0 so it hits early exit cleanly,
     # while for patched CM_TRIAL.EXE leave svc_ptr unaccessed.
     emu.mem_write(svc_ptr + 0xcc, struct.pack('<I', 0))
 
@@ -121,40 +132,43 @@ def run_path2_wlanservice_count(cm_bytes: bytes, *, is_patched: bool):
         visited.append(address)
 
     emu.hook_add(UC_HOOK_CODE, hook)
-    emu.emu_start(0x16e22c, 0x16e238, count=64)
+    emu.emu_start(start_va, end_va, count=64)
 
-    assert emu.reg_read(UC_ARM_REG_PC) == 0x16e238
+    assert emu.reg_read(UC_ARM_REG_PC) == end_va
     assert emu.reg_read(UC_ARM_REG_R0) == r6_obj
     assert emu.reg_read(UC_ARM_REG_SP) == sp
     for reg, val in sentinels.items():
         assert emu.reg_read(reg) == val, f'callee-saved register clobbered: {reg}'
 
     if is_patched:
-        assert visited == [0x16e22c, 0x16e230, 0x1328f8, 0x16e234], (
+        assert visited == [start_va, caller_va, func_va, caller_va + 4], (
             f'expected immediate bx lr return, got {[hex(a) for a in visited]}'
         )
     else:
-        assert 0x1328fc in visited and 0x132904 in visited, (
+        assert (func_va + 4) in visited and (func_va + 12) in visited, (
             f'expected stock helper body execution, got {[hex(a) for a in visited]}'
         )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stock_cm', type=Path, help='stock P0916 connectionmanager')
+    parser.add_argument('stock_cm', type=Path, help='stock connectionmanager binary')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--candidate', type=Path, help='patched connectionmanager path (optional; built in-memory if omitted)')
     args = parser.parse_args()
 
-    stock_bytes = verify_stock_cm(args.stock_cm)
-    candidate_bytes = args.candidate.read_bytes() if args.candidate else build_cm_nosim(args.stock_cm)
+    stock_bytes = verify_stock_cm(args.stock_cm, profile=args.profile)
+    candidate_bytes = (
+        args.candidate.read_bytes() if args.candidate else build_cm_nosim(args.stock_cm, profile=args.profile)
+    )
 
-    verify_binary_diff(stock_bytes, candidate_bytes)
-    run_path1_updatenodelist(stock_bytes, is_patched=False)
-    run_path1_updatenodelist(candidate_bytes, is_patched=True)
-    run_path2_wlanservice_count(stock_bytes, is_patched=False)
-    run_path2_wlanservice_count(candidate_bytes, is_patched=True)
+    verify_binary_diff(stock_bytes, candidate_bytes, profile=args.profile)
+    run_path1_updatenodelist(stock_bytes, is_patched=False, profile=args.profile)
+    run_path1_updatenodelist(candidate_bytes, is_patched=True, profile=args.profile)
+    run_path2_wlanservice_count(stock_bytes, is_patched=False, profile=args.profile)
+    run_path2_wlanservice_count(candidate_bytes, is_patched=True, profile=args.profile)
 
-    print('P0916 connectionmanager No-SIM ARM32 Unicorn tests passed (path1 + path2).')
+    print(f'{args.profile} connectionmanager No-SIM ARM32 Unicorn tests passed (path1 + path2).')
 
 
 if __name__ == '__main__':

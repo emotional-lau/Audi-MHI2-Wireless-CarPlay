@@ -407,7 +407,7 @@ read_bt_mac_hex() {
 probe_wlan_active() {
     wifi_cfg_bin="$app_base/bin/wcp_wifi_cfg"
     if [ ! -x "$wifi_cfg_bin" ]; then
-        echo unknown
+        echo 'unknown wlan_active=-1 ap_active=-1'
         return 0
     fi
     diag_out=$(LD_LIBRARY_PATH="$runtime_libs" "$wifi_cfg_bin" \
@@ -415,7 +415,7 @@ probe_wlan_active() {
         --uaputl-cfg "${WCP_ROOT}/tmp/uaputl.cfg" \
         --diag 2>/dev/null) || :
     if [ -z "$diag_out" ]; then
-        echo unknown
+        echo 'unknown wlan_active=-1 ap_active=-1'
         return 0
     fi
     echo "$diag_out" | awk '
@@ -427,9 +427,10 @@ probe_wlan_active() {
             }
         }
         END {
-            if (wa == 0 || aa == 0) print "off"
-            else if (wa == 1 && aa == 1) print "on"
-            else print "unknown"
+            if (wa == 0 || aa == 0) st = "off"
+            else if (wa == 1 && aa == 1) st = "on"
+            else st = "unknown"
+            print st " wlan_active=" wa " ap_active=" aa
         }'
 }
 
@@ -793,29 +794,36 @@ uap_ready=no
 if uap_bss_started; then
     uap_ready=yes
 elif [ ! -f "$ram/daemon.stop" ]; then
-    wlan_state=$(probe_wlan_active)
-    if [ "$wlan_state" = off ]; then
-        wlan_silent_logged=yes
-        daemon_log 'wifi_wlan_active=0 waiting_silent'
-    else
-        uap_wait=0
-        while [ ! -f "$ram/daemon.stop" ] && [ "$uap_wait" -lt 30 ]; do
-            if [ "$uap_wait" -eq 5 ] || [ "$uap_wait" -eq 15 ]; then
-                wlan_state=$(probe_wlan_active)
-                if [ "$wlan_state" = off ]; then
-                    wlan_silent_logged=yes
-                    daemon_log 'wifi_wlan_active=0 waiting_silent'
+    wlan_probe=$(probe_wlan_active)
+    case "$wlan_probe" in
+        off\ *)
+            wlan_diag=${wlan_probe#off }
+            wlan_silent_logged=yes
+            daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+            ;;
+        *)
+            uap_wait=0
+            while [ ! -f "$ram/daemon.stop" ] && [ "$uap_wait" -lt 30 ]; do
+                if uap_bss_started; then
+                    uap_ready=yes
                     break
                 fi
-            fi
-            if uap_bss_started; then
-                uap_ready=yes
-                break
-            fi
-            sleep 2 || break
-            uap_wait=$((uap_wait + 1))
-        done
-    fi
+                if [ "$uap_wait" -eq 5 ] || [ "$uap_wait" -eq 15 ]; then
+                    wlan_probe=$(probe_wlan_active)
+                    case "$wlan_probe" in
+                        off\ *)
+                            wlan_diag=${wlan_probe#off }
+                            wlan_silent_logged=yes
+                            daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+                            break
+                            ;;
+                    esac
+                fi
+                sleep 2 || break
+                uap_wait=$((uap_wait + 1))
+            done
+            ;;
+    esac
 fi
 
 if [ "$uap_ready" = yes ] && [ ! -f "$ram/daemon.stop" ]; then
@@ -881,16 +889,19 @@ tick=0
 vc_session_checked=no
 while [ ! -f "$ram/daemon.stop" ]; do
     if [ "$uap_ready" != yes ] && [ $((tick % 5)) -eq 0 ]; then
-        wlan_state=$(probe_wlan_active)
-        if [ "$wlan_state" = off ]; then
-            if [ "$wlan_silent_logged" != yes ]; then
-                wlan_silent_logged=yes
-                daemon_log 'wifi_wlan_active=0 waiting_silent'
-            fi
-        elif uap_bss_started; then
+        if uap_bss_started; then
             uap_ready=yes
-            daemon_log 'wifi_wlan_active=1 recovered'
+            daemon_log 'wifi_wlan_active=1 recovered bss=started'
             setup_wireless_ap
+        elif [ "$wlan_silent_logged" != yes ]; then
+            wlan_probe=$(probe_wlan_active)
+            case "$wlan_probe" in
+                off\ *)
+                    wlan_diag=${wlan_probe#off }
+                    wlan_silent_logged=yes
+                    daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+                    ;;
+            esac
         fi
     fi
 

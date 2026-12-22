@@ -27,6 +27,67 @@ from build_si_wireless_candidate import (
 )
 from build_wcp_hook_so import ZIG_DEFAULT
 from p0916_arm_calls import Exec
+from wcp_profiles import ALL_PROFILES, resolve_profile
+
+SI_TEST_PROFILES: dict[str, dict] = {
+    'p0916': {
+        'ao_enqueue': 0x14178c,
+        'insert_present': 0x16f828,
+        'update_discovered': 0x184240,
+        'connect': 0x166a00,
+        'remove_present_resume': 0x16a15c,
+        'on_device_removed': 0x1656c0,
+        'disconnect_stock': 0x165078,
+        'has_device_flag': 0x169018,
+        'stock_getpid_helper': 0x13f974,
+        's_pInstance': 0x1c6820,
+        'listener_array': 0x1c4c30,
+        'ao_reg_array': 0x1c5ff0,
+        'trace_ptr_va': 0x1c3994,
+        'prepare_stock': 0x180960,
+        'prepare_fast': 0x18080c,
+        'cleanup_stock': 0x180304,
+        'cleanup_fast': 0x1803d8,
+        'connect_same_resume': 0x1890dc,
+        'connect_same_exit': 0x188f80,
+        'restart_fn': 0x165870,
+        'restart_block_stop': 0x1658a8,
+        'restart_allow_stop': 0x1658bc,
+        'dsi_impl_off': 0xc44,
+        'active_app_off': 0x488,
+        'active_dev_off': 0x498,
+        'internal_restart_off': 0x4e4,
+        'clu7': False,
+    },
+    'k0730_052prod': {
+        'ao_enqueue': 0x140f10,
+        'insert_present': 0x16d0d8,
+        'update_discovered': 0x181e38,
+        'connect': 0x164414,
+        'remove_present_resume': 0x167a14,
+        'on_device_removed': 0x1631d8,
+        'disconnect_stock': 0x162bac,
+        'has_device_flag': None,
+        'stock_getpid_helper': None,
+        's_pInstance': 0x1c3110,
+        'listener_array': 0x1c1768,
+        'ao_reg_array': 0x1c29cc,
+        'trace_ptr_va': None,
+        'prepare_stock': 0x17e610,
+        'prepare_fast': 0x17e588,
+        'cleanup_stock': 0x17e2a4,
+        'cleanup_fast': 0x17e358,
+        'connect_same_resume': 0x185e30,
+        'connect_same_exit': 0x185d40,
+        'restart_fn': 0x162a28,
+        'restart_resume_stop': 0x162a34,
+        'dsi_impl_off': 0xb04,
+        'active_app_off': 0x480,
+        'active_dev_off': 0x490,
+        'internal_restart_off': 0x4dc,
+        'clu7': True,
+    },
+}
 
 SI_LOG_PATH = '/ramdisk/p0916-btstack-trial/si_wcp.log'
 SI_TRIGGER_PATH = '/ramdisk/p0916-btstack-trial/si_wcp.trigger'
@@ -52,7 +113,8 @@ def maybe_add_emulator_path() -> None:
             sys.path.insert(0, str(emu_dir))
 
 
-def run_link_check(link_exe: bytes):
+def run_link_check(link_exe: bytes, profile: str = 'p0916'):
+    si_prof = resolve_profile(profile).si
     from unicorn import (
         Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
         UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE,
@@ -87,7 +149,7 @@ def run_link_check(link_exe: bytes):
             raise AssertionError(f'SI_LINK.EXE unaligned {size}B access at {addr:#x}')
 
     def on_code(arm, addr, _sz, _ud):
-        if addr == 0x114c04:  # write PLT
+        if addr == si_prof.write_plt:  # write PLT
             fd = arm.reg_read(UC_ARM_REG_R0)
             buf = arm.reg_read(UC_ARM_REG_R1)
             cnt = arm.reg_read(UC_ARM_REG_R2)
@@ -95,7 +157,7 @@ def run_link_check(link_exe: bytes):
             stdout.extend(arm.mem_read(buf, cnt))
             arm.reg_write(UC_ARM_REG_R0, cnt)
             arm.reg_write(UC_ARM_REG_PC, arm.reg_read(UC_ARM_REG_LR))
-        elif addr == 0x114f7c:  # exit PLT
+        elif addr == si_prof.exit_plt:  # exit PLT
             exit_codes.append(arm.reg_read(UC_ARM_REG_R0))
             arm.emu_stop()
 
@@ -109,7 +171,19 @@ def run_link_check(link_exe: bytes):
 
 
 class SIFixture:
-    def __init__(self, candidate: bytes, symbols: dict[str, int]):
+    def __init__(self, candidate: bytes, symbols: dict[str, int], profile: str = 'p0916'):
+        self.profile = profile
+        self.si_prof = resolve_profile(profile).si
+        self.cfg = SI_TEST_PROFILES[profile]
+        self.plt_by_addr = dict(self.si_prof.required_plt)
+        self.plt_by_name = {name: va for va, name in self.si_prof.required_plt.items()}
+        self.cpp_by_addr = {
+            va: name for name in (
+                'ao_enqueue', 'insert_present', 'update_discovered', 'connect',
+                'remove_present_resume', 'on_device_removed', 'disconnect_stock',
+                'has_device_flag', 'stock_getpid_helper',
+            ) if (va := self.cfg[name]) is not None
+        }
         from unicorn import (
             Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
             UC_MODE_ARM, UC_PROT_EXEC, UC_PROT_READ, UC_PROT_WRITE,
@@ -207,8 +281,10 @@ class SIFixture:
             arm.emu_stop()
             return
         r0, r1, r2, r3 = (arm.reg_read(self.R[i]) for i in range(4))
+        plt_name = self.plt_by_addr.get(addr)
+        cpp_name = self.cpp_by_addr.get(addr)
 
-        if addr == 0x115024:  # open64
+        if plt_name == 'open64':
             path = self._cstr(r0)
             if not self.allow_open:
                 self._ret(-1)
@@ -223,7 +299,7 @@ class SIFixture:
             self.fds[fd] = path
             self.fd_offsets[fd] = 0
             self._ret(fd)
-        elif addr == 0x114a30:  # read
+        elif plt_name == 'read':
             path = self.fds[r0]
             off = self.fd_offsets.get(r0, 0)
             data = bytes(self.files[path][off:off + r2])
@@ -231,53 +307,53 @@ class SIFixture:
                 arm.mem_write(r1, data)
                 self.fd_offsets[r0] = off + len(data)
             self._ret(len(data))
-        elif addr == 0x114c04:  # write
+        elif plt_name == 'write':
             path = self.fds[r0]
             data = bytes(arm.mem_read(r1, r2))
             self.files[path].extend(data)
             self._ret(len(data))
-        elif addr == 0x114c88:  # close
+        elif plt_name == 'close':
             self.fds.pop(r0, None)
             self.fd_offsets.pop(r0, None)
             self._ret(0)
-        elif addr == 0x114dfc:  # unlink
+        elif plt_name == 'unlink':
             path = self._cstr(r0)
             self._ret(0 if self.files.pop(path, None) is not None else -1)
-        elif addr == 0x1146d0:  # usleep
+        elif plt_name == 'usleep':
             if self.on_usleep is not None:
                 self.on_usleep(self, r0)
             self._ret(0)
-        elif addr == 0x114b98:  # _ZN8servmngt4initEiPPKc
+        elif plt_name == '_ZN8servmngt4initEiPPKc':
             self.events.append(('servmngt_init', r0, r1))
             self._ret(self.servmngt_rc)
-        elif addr == 0x114604:  # _ZN4osal10ProcessTNG5startEv
+        elif plt_name == '_ZN4osal10ProcessTNG5startEv':
             self.events.append(('proc_start', r0))
             self._ret(self.proc_start_rc)
-        elif addr == 0x1148a4:  # malloc
+        elif plt_name == 'malloc':
             ptr = self.heap_ptr
             self.heap_ptr += (r0 + 15) & ~15
             self.allocs[ptr] = r0
             self.events.append(('malloc', ptr, r0))
             self._ret(ptr)
-        elif addr == 0x115090:  # free
+        elif plt_name == 'free':
             assert r0 in self.allocs and r0 not in self.freed, f'invalid free {r0:#x}'
             self.freed.add(r0)
             self.events.append(('free', r0))
             self._ret(0)
-        elif addr == 0x114e2c:  # memset
+        elif plt_name == 'memset':
             arm.mem_write(r0, bytes([r1 & 0xff]) * r2)
             self._ret(r0)
-        elif addr == 0x1146dc:  # memcpy
+        elif plt_name == 'memcpy':
             arm.mem_write(r0, bytes(arm.mem_read(r1, r2)))
             self._ret(r0)
-        elif addr == 0x115138:  # dlopen
+        elif plt_name == 'dlopen':
             path = self._cstr(r0) if r0 else None
             self.events.append(('dlopen', path, r1))
             if path in ('libc.so.3', '/proc/boot/libc.so.3') and (r1 & 0x0001):
                 self._ret(MOCK_LIBC_HANDLE)
             else:
                 self._ret(0)
-        elif addr == 0x11491c:  # dlsym
+        elif plt_name == 'dlsym':
             sym = self._cstr(r1)
             self.events.append(('dlsym', r0, sym))
             # Mirror QNX 6.5 real-car failure for RTLD_DEFAULT from appended segment 0x1d1000
@@ -297,12 +373,12 @@ class SIFixture:
         elif addr == MOCK_PTHREAD_DETACH:
             self.events.append(('pthread_detach', r0))
             self._ret(0)
-        elif addr == 0x13f974:  # stock getpid helper called by main hook
+        elif cpp_name == 'stock_getpid_helper':
             self.events.append(('stock_getpid_helper', r0, r1))
             arm.reg_write(self.R[1], 0x22222222)
             arm.reg_write(self.R[2], 0x33333333)
             self._ret(4242)
-        elif addr == 0x11503c:  # UnicodeString8 ctor
+        elif plt_name == '_ZN4util14UnicodeString8C1EPKcNS_20UnicodeString_common8EncodingEjbPj':
             s = self._cstr(r1)
             enc = r2
             sp_max = struct.unpack_from('<I', arm.mem_read(arm.reg_read(self.REG_SP), 8), 0)[0]
@@ -312,17 +388,17 @@ class SIFixture:
             arm.mem_write(r0, s.encode('utf-8')[:36].ljust(0x28, b'\x00'))
             self.events.append(('ustr_ctor', r0, s))
             self._ret(r0)
-        elif addr == 0x114790:  # UnicodeString8 dtor
+        elif plt_name == '_ZN4util14UnicodeString8D1Ev':
             assert r0 in self.ustr_live, f'dtor without ctor {r0:#x}'
             self.ustr_live.remove(r0)
             self.ustr_values.pop(r0, None)
             self.events.append(('ustr_dtor', r0))
             self._ret(r0)
-        elif addr == 0x14178c:  # ActiveObject job enqueue
+        elif cpp_name == 'ao_enqueue':
             vptr, _, lid, _, _, _, _, action = struct.unpack_from('<8I', arm.mem_read(r0, 32), 0)
             self.events.append(('ao_enqueue', r0, vptr, lid, action, r1))
             self._ret(self.enqueue_rc)
-        elif addr == 0x16f828:  # insertPresentDevice(dataProxy, deviceID, &CDeviceInfo)
+        elif cpp_name == 'insert_present':
             raw = bytes(arm.mem_read(r2, 0x9c))
             usb_id, vid, pid = struct.unpack_from('<QHH', raw, 0)
             conn_type, conn_method = struct.unpack_from('<II', raw, 0x10)
@@ -343,13 +419,13 @@ class SIFixture:
                     self._sync_present_table(r0)
                 self.events.append(('insert_present_real', r0, r1, conn_method))
             self._ret(0)
-        elif addr == 0x184240:  # updateDiscoveredDevices
+        elif cpp_name == 'update_discovered':
             self.events.append(('update_discovered', r0, r1, r2))
             self._ret(0)
-        elif addr == 0x166a00:  # controller->connect(id, app)
+        elif cpp_name == 'connect':
             self.events.append(('connect', r0, r1, r2))
             self._ret(0)
-        elif addr == 0x16a15c:  # removePresentDevice resume after p0916_si_remove_present_hook
+        elif cpp_name == 'remove_present_resume':
             expected_cnt = struct.unpack_from('<i', arm.mem_read(r0 + 0x1d0, 4), 0)[0]
             assert r2 == expected_cnt, f'r2={r2} != dp[0x1d0]={expected_cnt}'
             if r1 != 0x5700:
@@ -359,13 +435,13 @@ class SIFixture:
                     self._sync_present_table(r0)
             self.events.append(('remove_present', r0, r1))
             self._ret(0)
-        elif addr == 0x1656c0:  # onEvent_deviceRemoved
+        elif cpp_name == 'on_device_removed':
             self.events.append(('on_device_removed', r0, r1, r2))
             self._ret(0)
-        elif addr == 0x165078:  # disconnectDevice(controller, device_id)
+        elif cpp_name == 'disconnect_stock':
             self.events.append(('disconnect_stock', r0, r1))
             self._ret(0)
-        elif addr == 0x169018:  # hasDeviceFlag(dataProxy, device_id, flag)
+        elif cpp_name == 'has_device_flag':
             self.events.append(('has_device_flag', r0, r1, r2))
             self._ret(self.has_flag_rc)
 
@@ -388,28 +464,53 @@ class SIFixture:
         return self.arm.reg_read(self.R[0])
 
 
-def verify_all(stock_si: Path, zig: str):
+def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
+    si_prof = resolve_profile(profile).si
+    cfg = SI_TEST_PROFILES[profile]
+    sites = {sym: va for va, sym, _ in si_prof.sites}
+    main_site = sites['p0916_si_main_hook']
+    proc_start_site = sites['p0916_si_proc_start_hook']
+    port_site = sites['p0916_si_port_check_hook']
+    prepare_site = sites['p0916_si_prepare_hook']
+    cleanup_site = sites['p0916_si_cleanup_hook']
+    connect_same_site = sites['p0916_si_connect_same_hook']
+    insert_present_site = sites['p0916_si_insert_present_hook']
+    remove_present_site = sites['p0916_si_remove_present_hook']
+    disconnect_site = sites['p0916_si_disconnect_hook']
+    connect_site = sites['p0916_si_connect_hook']
+    dp_app_off = cfg['active_app_off']
+    dp_dev_off = cfg['active_dev_off']
+    dp_rst_off = cfg['internal_restart_off']
+    dsi_impl_off = cfg['dsi_impl_off']
+    s_pinst = cfg['s_pInstance']
+    listener_arr = cfg['listener_array']
+    ao_reg_arr = cfg['ao_reg_array']
+    clu7 = cfg['clu7']
+    plt_by_name = {name: va for va, name in si_prof.required_plt.items()}
+    malloc_plt = plt_by_name['malloc']
+    free_plt = plt_by_name['free']
+
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td_path = Path(td)
-        payload = compile_si_payload(zig, td_path / 'si_probe.elf')
+        payload = compile_si_payload(zig, td_path / 'si_probe.elf', profile=profile)
         ex = Exec(payload)
         syms = {
             name: val for name, val, _sz, _inf, sec in ex.symbol_table(ex.sections['.symtab']) if sec
         }
-        candidate = bytes(build_si_candidate(stock_si, payload))
-        link_exe = bytes(build_si_link_check(stock_si, candidate))
+        candidate = bytes(build_si_candidate(stock_si, payload, profile=profile))
+        link_exe = bytes(build_si_link_check(stock_si, candidate, profile=profile))
 
-    run_link_check(link_exe)
+    run_link_check(link_exe, profile=profile)
 
-    fix = SIFixture(candidate, syms)
+    fix = SIFixture(candidate, syms, profile=profile)
     dp = INST_BASE + 0x108
 
-    # 1. Main hook (0x163528, strictly after CU putenv): without trial directory -> no SI log, no dlsym,
+    # 1. Main hook (strictly after CU putenv): without trial directory -> no SI log, no dlsym,
     #    passes exact (argc, argv) to servmngt::init and preserves its return code
     fix.allow_open = False
     fix.servmngt_rc = 0x55
-    rc_main_no = fix.call(SI_MAIN_SITE, r0=11, r1=22, stop_at={0x16352c})
-    assert fix.hit_targets == [0x16352c]
+    rc_main_no = fix.call(main_site, r0=11, r1=22, stop_at={main_site + 4})
+    assert fix.hit_targets == [main_site + 4]
     assert rc_main_no == 0x55
     assert ('servmngt_init', 11, 22) in fix.events
     assert SI_LOG_PATH not in fix.files
@@ -420,8 +521,8 @@ def verify_all(stock_si: Path, zig: str):
     fix.events.clear()
     fix.allow_open = True
     fix.servmngt_rc = 0x66
-    rc_main_ok = fix.call(SI_MAIN_SITE, r0=33, r1=44, stop_at={0x16352c})
-    assert fix.hit_targets == [0x16352c]
+    rc_main_ok = fix.call(main_site, r0=33, r1=44, stop_at={main_site + 4})
+    assert fix.hit_targets == [main_site + 4]
     assert rc_main_ok == 0x66
     assert ('servmngt_init', 33, 44) in fix.events
     assert b'P0916_SI_STARTED\n' in fix.files[SI_LOG_PATH]
@@ -431,99 +532,136 @@ def verify_all(stock_si: Path, zig: str):
     assert ('dlsym', MOCK_LIBC_HANDLE, 'pthread_detach') in fix.events
     assert ('pthread_detach', 777) in fix.events
 
-    # 2. Port check hook (0x169a20): wired USB id=14 -> falls through stock path (returns 0 since present count=0)
+    # 2. Port check hook: wired USB id=14 -> falls through stock path (returns 0 since present count=0)
     fix.arm.mem_write(dp + 0x1d0, struct.pack('<I', 0))
-    rc_wired = fix.call(SI_PORT_SITE, r0=dp, r1=0, r2=14)
+    rc_wired = fix.call(port_site, r0=dp, r1=0, r2=14)
     assert rc_wired == 0
     assert b'P0916_SI_BYPASS_PORT\n' not in fix.files[SI_LOG_PATH]
 
     # Wireless id=0x5700 -> bypassed, returns 1 and logs P0916_SI_BYPASS_PORT
-    rc_wcp = fix.call(SI_PORT_SITE, r0=dp, r1=0, r2=0x5700)
+    rc_wcp = fix.call(port_site, r0=dp, r1=0, r2=0x5700)
     assert rc_wcp == 1
     assert b'P0916_SI_BYPASS_PORT\n' in fix.files[SI_LOG_PATH]
 
-    # 3. Prepare hook (0x18076c): wired id=14 -> stock 0x180960; wireless id=0x5700 -> fast 0x18080c
-    fix.arm.mem_write(dp + 0x498, struct.pack('<I', 14))
-    fix.call(SI_PREPARE_SITE, extra_regs={fix.R[6]: dp}, stop_at={0x180960, 0x18080c})
-    assert fix.hit_targets == [0x180960]
+    # 3. Prepare hook: wired id=14 -> stock; wireless id=0x5700 -> fast (CLU7 uses r5=dp, P0916 uses r6=dp)
+    dp_reg = fix.R[5] if clu7 else fix.R[6]
+    prep_stock, prep_fast = cfg['prepare_stock'], cfg['prepare_fast']
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 14))
+    fix.call(prepare_site, extra_regs={dp_reg: dp}, stop_at={prep_stock, prep_fast})
+    assert fix.hit_targets == [prep_stock]
     assert b'P0916_SI_BYPASS_PREPARE\n' not in fix.files[SI_LOG_PATH]
 
-    fix.arm.mem_write(dp + 0x498, struct.pack('<I', 0x5700))
-    fix.call(SI_PREPARE_SITE, r0=0x1111, r1=0x2222, r2=0x3333, r3=0x4444,
-             extra_regs={fix.R[6]: dp}, stop_at={0x180960, 0x18080c})
-    assert fix.hit_targets == [0x18080c]
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 0x5700))
+    fix.call(prepare_site, r0=0x1111, r1=0x2222, r2=0x3333, r3=0x4444,
+             extra_regs={dp_reg: dp}, stop_at={prep_stock, prep_fast})
+    assert fix.hit_targets == [prep_fast]
     assert (fix.arm.reg_read(fix.R[0]), fix.arm.reg_read(fix.R[1]),
             fix.arm.reg_read(fix.R[2]), fix.arm.reg_read(fix.R[3])) == (0x1111, 0x2222, 0x3333, 0x4444)
     assert b'P0916_SI_BYPASS_PREPARE\n' in fix.files[SI_LOG_PATH]
 
-    # 4. Cleanup hook (0x1802e0): wired id=14 -> stock 0x180304; wireless id=0x5700 -> fast 0x1803d8
+    # 4. Cleanup hook: wired id=14 -> stock; wireless id=0x5700 -> fast
+    cln_stock, cln_fast = cfg['cleanup_stock'], cfg['cleanup_fast']
     fix.files[SI_TRIGGER_PATH] = bytearray(b'1')
-    fix.arm.mem_write(dp + 0x498, struct.pack('<I', 14))
-    fix.call(SI_CLEANUP_SITE, extra_regs={fix.R[6]: dp, fix.REG_R10: 1}, stop_at={0x180304, 0x1803d8})
-    assert fix.hit_targets == [0x180304]
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 14))
+    fix.call(cleanup_site, extra_regs={dp_reg: dp, fix.REG_R10: 1}, stop_at={cln_stock, cln_fast})
+    assert fix.hit_targets == [cln_stock]
     assert b'P0916_SI_BYPASS_CLEANUP\n' not in fix.files[SI_LOG_PATH]
     assert SI_TRIGGER_PATH in fix.files
 
-    fix.arm.mem_write(dp + 0x498, struct.pack('<I', 0x5700))
-    fix.call(SI_CLEANUP_SITE, r0=0xaaaa, r1=0xbbbb, r2=0xcccc, r3=0xdddd,
-             extra_regs={fix.R[6]: dp, fix.REG_R10: 1}, stop_at={0x180304, 0x1803d8})
-    assert fix.hit_targets == [0x1803d8]
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 0x5700))
+    fix.call(cleanup_site, r0=0xaaaa, r1=0xbbbb, r2=0xcccc, r3=0xdddd,
+             extra_regs={dp_reg: dp, fix.REG_R10: 1}, stop_at={cln_stock, cln_fast})
+    assert fix.hit_targets == [cln_fast]
     assert (fix.arm.reg_read(fix.R[0]), fix.arm.reg_read(fix.R[1]),
             fix.arm.reg_read(fix.R[2]), fix.arm.reg_read(fix.R[3])) == (0xaaaa, 0xbbbb, 0xcccc, 0xdddd)
     assert b'P0916_SI_BYPASS_CLEANUP\n' in fix.files[SI_LOG_PATH]
     assert SI_TRIGGER_PATH not in fix.files
 
-    # 4b. Same-device same-app connect hook (0x1890d8):
-    #     - Wired id=14 -> resumes stock at 0x1890dc (no user reconnect)
-    #     - Non-CarPlay app r7=1 -> resumes stock at 0x1890dc
-    #     - internalRestartOngoing dp[0x4e4]=1 -> resumes stock at 0x1890dc with r3=1
-    #     - Wireless split-brain (r5=0x5700, r7=0, dp[0x4e4]=0, g_virt_inserted=1) ->
-    #       logs P0916_SI_USER_RECONNECT once, jumps cleanly to 0x188f80
+    # 4b. Same-device same-app connect hook
     g_virt_va = syms['g_virt_inserted']
     g_ureq_va = syms['g_user_reconnect_req']
+    cs_resume, cs_exit = cfg['connect_same_resume'], cfg['connect_same_exit']
     fix.files[SI_LOG_PATH].clear()
     fix.arm.mem_write(g_virt_va, struct.pack('<I', 1))
     fix.arm.mem_write(g_ureq_va, struct.pack('<I', 0))
-    fix.arm.mem_write(dp + 0x4e4, b'\x00')
+    fix.arm.mem_write(dp + dp_rst_off, b'\x00')
 
-    fix.call(SI_CONNECT_SAME_SITE, extra_regs={fix.R[3]: dp, fix.R[5]: 14, fix.REG_R7: 0},
-             stop_at={0x1890dc, 0x188f80})
-    assert fix.hit_targets == [0x1890dc]
-    assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
+    if clu7:
+        # CLU7 K0730 (0x185e2c): r6=this ([r6,#0x60]=dp), r7=req_dev, r5=req_app;
+        # every negative path must resume at 0x185e30 with r3 == dp preserved!
+        this_obj = SCRATCH_BASE + 0x3b000
+        fix.arm.mem_write(this_obj + 0x60, struct.pack('<I', dp))
+        neg_cases = [
+            (14, 0, 0x5700, 0, 0),       # wired dev
+            (0x5700, 1, 0x5700, 0, 0),   # non-CarPlay app
+            (0x5700, 0, 14, 0, 0),       # active_dev != 0x5700
+            (0x5700, 0, 0x5700, 1, 0),   # active_app != 0
+            (0x5700, 0, 0x5700, 0, 1),   # internalRestartOngoing == 1
+        ]
+        for req_dev, req_app, act_dev, act_app, rst_flag in neg_cases:
+            fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', act_dev))
+            fix.arm.mem_write(dp + dp_app_off, struct.pack('<I', act_app))
+            fix.arm.mem_write(dp + dp_rst_off, bytes([rst_flag]))
+            fix.call(connect_same_site, r3=0xdeadbeef,
+                     extra_regs={fix.R[6]: this_obj, fix.REG_R7: req_dev, fix.R[5]: req_app},
+                     stop_at={cs_resume, cs_exit})
+            assert fix.hit_targets == [cs_resume], (req_dev, req_app, act_dev, act_app, rst_flag)
+            assert fix.arm.reg_read(fix.R[3]) == dp, 'CLU7 connect_same_hook clobbered r3 (dataProxy)'
+            assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
 
-    fix.call(SI_CONNECT_SAME_SITE, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 1},
-             stop_at={0x1890dc, 0x188f80})
-    assert fix.hit_targets == [0x1890dc]
-    assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
+        fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 0x5700))
+        fix.arm.mem_write(dp + dp_app_off, struct.pack('<I', 0))
+        fix.arm.mem_write(dp + dp_rst_off, b'\x00')
+        fix.call(connect_same_site, r3=0xdeadbeef,
+                 extra_regs={fix.R[6]: this_obj, fix.REG_R7: 0x5700, fix.R[5]: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_exit]
+        assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 1
+        assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
+        fix.call(connect_same_site, r3=0xdeadbeef,
+                 extra_regs={fix.R[6]: this_obj, fix.REG_R7: 0x5700, fix.R[5]: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_exit]
+        assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
+    else:
+        fix.call(connect_same_site, extra_regs={fix.R[3]: dp, fix.R[5]: 14, fix.REG_R7: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_resume]
+        assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
 
-    fix.arm.mem_write(dp + 0x4e4, b'\x01')
-    fix.call(SI_CONNECT_SAME_SITE, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
-             stop_at={0x1890dc, 0x188f80})
-    assert fix.hit_targets == [0x1890dc]
-    assert fix.arm.reg_read(fix.R[3]) == 1
-    assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
+        fix.call(connect_same_site, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 1},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_resume]
+        assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
 
-    fix.arm.mem_write(dp + 0x4e4, b'\x00')
-    fix.call(SI_CONNECT_SAME_SITE, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
-             stop_at={0x1890dc, 0x188f80})
-    assert fix.hit_targets == [0x188f80]
-    assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 1
-    assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
-    # Calling a second time while pending stays clean & does not duplicate log
-    fix.call(SI_CONNECT_SAME_SITE, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
-             stop_at={0x1890dc, 0x188f80})
-    assert fix.hit_targets == [0x188f80]
-    assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
+        fix.arm.mem_write(dp + dp_rst_off, b'\x01')
+        fix.call(connect_same_site, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_resume]
+        assert fix.arm.reg_read(fix.R[3]) == 1
+        assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 0
+
+        fix.arm.mem_write(dp + dp_rst_off, b'\x00')
+        fix.call(connect_same_site, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_exit]
+        assert struct.unpack_from('<I', fix.arm.mem_read(g_ureq_va, 4), 0)[0] == 1
+        assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
+        # Calling a second time while pending stays clean & does not duplicate log
+        fix.call(connect_same_site, extra_regs={fix.R[3]: dp, fix.R[5]: 0x5700, fix.REG_R7: 0},
+                 stop_at={cs_resume, cs_exit})
+        assert fix.hit_targets == [cs_exit]
+        assert fix.files[SI_LOG_PATH].decode('ascii').count('P0916_SI_USER_RECONNECT\n') == 1
     fix.arm.mem_write(g_virt_va, struct.pack('<I', 0))
     fix.arm.mem_write(g_ureq_va, struct.pack('<I', 0))
     fix.files[SI_LOG_PATH].clear()
 
     # 5. ActiveObject job queue + CDeviceInfo + wired priority + removal
-    fix.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+    fix.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
     fix.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-    fix.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-    fix.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-    fix.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
+    fix.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+    fix.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+    fix.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
 
     # 5a. Enqueue failure frees job and clears pending flag
     fix.events.clear()
@@ -532,8 +670,8 @@ def verify_all(stock_si: Path, zig: str):
     assert len(fix.allocs) == len(fix.freed)
 
     # 5b. Wired active session (active_app=0, active_dev=14) must be skipped safely
-    fix.arm.mem_write(dp + 0x488, struct.pack('<i', 0))
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', 14))
+    fix.arm.mem_write(dp + dp_app_off, struct.pack('<i', 0))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 14))
     fix.events.clear()
     fix.enqueue_rc = 1
     assert fix.call(syms['p0916_si_enqueue_action'], r0=1) == 1
@@ -548,8 +686,8 @@ def verify_all(stock_si: Path, zig: str):
 
     # 5c. Happy path (split insert/fallback): SI_JOB_INSERT(1) calls insertPresentDevice +
     #     3 UnicodeString8 ctors/dtors + updateDiscoveredDevices WITHOUT calling connect()
-    fix.arm.mem_write(dp + 0x488, struct.pack('<i', -1))
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', -1))
+    fix.arm.mem_write(dp + dp_app_off, struct.pack('<i', -1))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', -1))
     fix.files[SI_LOG_PATH].clear()
     fix.events.clear()
     assert fix.call(syms['p0916_si_enqueue_action'], r0=1) == 1
@@ -578,7 +716,7 @@ def verify_all(stock_si: Path, zig: str):
     assert ('connect', INST_BASE, 0x5700, 0) in fix.events
     assert b'P0916_SI_CONNECT_FALLBACK\n' in fix.files[SI_LOG_PATH]
 
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', 0x5700))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 0x5700))
     fix.events.clear()
     assert fix.call(syms['p0916_si_enqueue_action'], r0=3) == 1
     job = next(ev[1] for ev in fix.events if ev[0] == 'ao_enqueue')
@@ -588,7 +726,7 @@ def verify_all(stock_si: Path, zig: str):
     fix.call(d0_fn, r0=job)
     assert not any(ev[0] == 'connect' for ev in fix.events)
 
-    # 5d. Clean removal path also clears stale wcp_server.ready
+    # 5d. Clean removal path also clears stale wcp_server.ready (and dp[0x4dc] on CLU7)
     server_ready = '/ramdisk/p0916-btstack-trial/wcp_server.ready'
     manual_disc = '/ramdisk/p0916-btstack-trial/wcp_manual_disc.flag'
     active_flag_pre = '/ramdisk/p0916-btstack-trial/wcp_airplay.active'
@@ -596,6 +734,8 @@ def verify_all(stock_si: Path, zig: str):
     fix.files[server_ready] = bytearray()
     fix.files[active_flag_pre] = bytearray()
     fix.files[bt_rel_pre] = bytearray()
+    if clu7:
+        fix.arm.mem_write(dp + dp_rst_off, b'\x01')
     fix.events.clear()
     assert fix.call(syms['p0916_si_enqueue_action'], r0=2) == 1
     job = next(ev[1] for ev in fix.events if ev[0] == 'ao_enqueue')
@@ -608,13 +748,15 @@ def verify_all(stock_si: Path, zig: str):
     assert server_ready not in fix.files
     assert active_flag_pre not in fix.files
     assert bt_rel_pre not in fix.files
+    if clu7:
+        assert bytes(fix.arm.mem_read(dp + dp_rst_off, 1)) == b'\x00', 'WCP_SI_CLEAR_RESTART_ON_REMOVE did not clear dp[0x4dc]'
     assert b'P0916_SI_VIRT_REMOVED\n' in fix.files[SI_LOG_PATH]
     assert len(fix.allocs) == len(fix.freed)
 
-    # 6. ProcessTNG::start() env injection hook (0x18c5e0)
+    # 6. ProcessTNG::start() env injection hook
     def make_str(s: str) -> tuple[int, int, int]:
         raw = s.encode('utf-8') + b'\x00'
-        ptr = fix.call(0x1148a4, r0=len(raw))
+        ptr = fix.call(malloc_plt, r0=len(raw))
         fix.arm.mem_write(ptr, raw)
         return (len(s), len(s), ptr)
 
@@ -624,7 +766,7 @@ def verify_all(stock_si: Path, zig: str):
         cap_e, len_e, ptr_e = make_str(exe_str)
         fix.arm.mem_write(proc + 0x10, struct.pack('<III', cap_e, len_e, ptr_e))
         cap_v = max(len(envs), 4)
-        vec_ptr = fix.call(0x1148a4, r0=cap_v * 0x18)
+        vec_ptr = fix.call(malloc_plt, r0=cap_v * 0x18)
         fix.arm.mem_write(vec_ptr, b'\x00' * (cap_v * 0x18))
         for i, (k, v) in enumerate(envs):
             kc, kl, kp = make_str(k)
@@ -647,16 +789,16 @@ def verify_all(stock_si: Path, zig: str):
     def destroy_proc(proc: int):
         _ec, _el, ep = struct.unpack_from('<III', fix.arm.mem_read(proc + 0x10, 12), 0)
         if ep:
-            fix.call(0x115090, r0=ep)
+            fix.call(free_plt, r0=ep)
         sz, data_ptr, _cap = struct.unpack_from('<III', fix.arm.mem_read(proc + 0x28, 12), 0)
         for i in range(sz):
             _kc, _kl, kp, _vc, _vl, vp = struct.unpack_from('<IIIIII', fix.arm.mem_read(data_ptr + i * 0x18, 24), 0)
             if kp:
-                fix.call(0x115090, r0=kp)
+                fix.call(free_plt, r0=kp)
             if vp:
-                fix.call(0x115090, r0=vp)
+                fix.call(free_plt, r0=vp)
         if data_ptr:
-            fix.call(0x115090, r0=data_ptr)
+            fix.call(free_plt, r0=data_ptr)
 
     stock_envs = [
         ('LD_LIBRARY_PATH', '/mnt/app/root/lib-target:/eso/lib'),
@@ -669,10 +811,10 @@ def verify_all(stock_si: Path, zig: str):
     fix.files[manual_disc] = bytearray()
     fix.files[active_flag_pre] = bytearray()
     fix.files[bt_rel_pre] = bytearray()
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', 14))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 14))
     proc_wired = build_proc('/mnt/app/eso/bin/apps/dio_manager', stock_envs)
     fix.events.clear()
-    assert fix.call(SI_PROC_START_SITE, r0=proc_wired, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc_wired, stop_at={proc_start_site + 4}) == 42
     assert ('proc_start', proc_wired) in fix.events
     assert read_envs(proc_wired) == stock_envs
     assert server_ready in fix.files and manual_disc in fix.files
@@ -682,12 +824,12 @@ def verify_all(stock_si: Path, zig: str):
     assert len(fix.allocs) == len(fix.freed)
 
     # 6b. Non-dio process (gal) even with active_dev=0x5700 -> untouched, no PROC log
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', 0x5700))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 0x5700))
     gal_envs = [('IPL_CONFIG_DIR_GAL', '/etc/eso/production')]
     proc_gal = build_proc('/mnt/app/eso/bin/apps/gal', gal_envs)
     fix.files[SI_LOG_PATH].clear()
     fix.events.clear()
-    assert fix.call(SI_PROC_START_SITE, r0=proc_gal, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc_gal, stop_at={proc_start_site + 4}) == 42
     assert ('proc_start', proc_gal) in fix.events
     assert read_envs(proc_gal) == gal_envs
     assert bytes(fix.files[SI_LOG_PATH]) == b''
@@ -703,7 +845,7 @@ def verify_all(stock_si: Path, zig: str):
     proc_wcp = build_proc('/mnt/app/eso/bin/apps/dio_manager', stock_envs)
     fix.files[SI_LOG_PATH].clear()
     fix.events.clear()
-    assert fix.call(SI_PROC_START_SITE, r0=proc_wcp, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc_wcp, stop_at={proc_start_site + 4}) == 42
     assert server_ready not in fix.files and manual_disc in fix.files
     assert active_flag_pre not in fix.files and bt_rel_pre not in fix.files
     assert ('proc_start', proc_wcp) in fix.events
@@ -735,24 +877,19 @@ def verify_all(stock_si: Path, zig: str):
     proc_wcp_np = build_proc('/mnt/app/eso/bin/apps/dio_manager', no_preload_envs)
     fix.files[SI_LOG_PATH].clear()
     fix.events.clear()
-    assert fix.call(SI_PROC_START_SITE, r0=proc_wcp_np, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc_wcp_np, stop_at={proc_start_site + 4}) == 42
     got_envs_np = dict(read_envs(proc_wcp_np))
     assert got_envs_np['LD_PRELOAD'] == '/ramdisk/p0916-btstack-trial/libp0916_wcp_hook.so'
     # Calling again is idempotent (no duplicate prefix)
-    assert fix.call(SI_PROC_START_SITE, r0=proc_wcp_np, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc_wcp_np, stop_at={proc_start_site + 4}) == 42
     assert dict(read_envs(proc_wcp_np))['LD_PRELOAD'] == '/ramdisk/p0916-btstack-trial/libp0916_wcp_hook.so'
     destroy_proc(proc_wcp_np)
     assert len(fix.allocs) == len(fix.freed)
 
-    # 7. Stale-idle bounce in si_watcher_thread:
-    #    - Trigger while g_virt_inserted=0 -> inserts & connects (active_dev=0x5700)
-    #    - Wait >= 75 ticks without wcp_airplay.active, then trigger arrives ->
-    #      logs P0916_SI_BOUNCE_STALE, enqueues REMOVE then INSERT_AND_CONNECT
-    #    - When wcp_airplay.active IS present and trigger arrives -> NO bounce!
-    #    - Clean stop exits watcher thread with zero leaked heap allocs
+    # 7. Stale-idle bounce in si_watcher_thread
     fix.files[SI_LOG_PATH] = bytearray()
-    fix.arm.mem_write(dp + 0x488, struct.pack('<i', -1))
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', -1))
+    fix.arm.mem_write(dp + dp_app_off, struct.pack('<i', -1))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', -1))
     fix.events.clear()
     trig = '/ramdisk/p0916-btstack-trial/si_wcp.trigger'
     stop = '/ramdisk/p0916-btstack-trial/si_wcp.stop'
@@ -786,41 +923,23 @@ def verify_all(stock_si: Path, zig: str):
                 ), saved):
                     fix.arm.reg_write(reg, val)
 
-    # Even simpler & 100% deterministic: drive si_watcher_thread with queued host side-steps!
-    # Wait: Unicorn cannot cleanly nest emu_start inside hook_code on the same Uc instance,
-    # so instead on ao_enqueue inside on_usleep we update dp+0x498 directly ONLY after checking enqueue count;
-    # better: record actions in fix.events and perform remove/insert side effects inside mock _on_code for 0x14178c!
-    # We'll do that cleanly in a dedicated SIFixture instance for test 7.
-    fix2 = SIFixture(candidate, syms)
+    fix2 = SIFixture(candidate, syms, profile=profile)
     dp2 = INST_BASE + 0x108
-    fix2.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+    fix2.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
     fix2.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-    fix2.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-    fix2.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-    fix2.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
-    fix2.arm.mem_write(dp2 + 0x488, struct.pack('<i', -1))
-    fix2.arm.mem_write(dp2 + 0x498, struct.pack('<i', -1))
+    fix2.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+    fix2.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+    fix2.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
+    fix2.arm.mem_write(dp2 + dp_app_off, struct.pack('<i', -1))
+    fix2.arm.mem_write(dp2 + dp_dev_off, struct.pack('<i', -1))
     fix2.files[SI_LOG_PATH] = bytearray()
     watcher_addr = syms['si_watcher_thread']
 
-    # Execute si_watcher_thread by letting 0x14178c call execute + d0 inline? No, simulate g_virt_inserted/g_job_pending transitions directly?
-    # Look: let's patch g_virt_inserted / g_job_pending via syms! Let's check if syms has them:
     assert 'p0916_si_job_execute' in syms
     fix2_jobs = []
-    # Hook 0x14178c in a custom callback step: when ao_enqueue is called, mark action and update g_virt_inserted / g_job_pending!
-    # Wait: even cleaner, inspect si_watcher_thread's real binary behavior by updating g_job_pending=0 & active_dev=0x5700/-1 when usleep runs right after ao_enqueue!
     watcher_sym_map = {n: a for n, a in syms.items()}
     g_virt_va = watcher_sym_map.get('g_virt_inserted')
     g_pend_va = watcher_sym_map.get('g_job_pending')
-    # 7. si_watcher_thread:
-    #    - 1st SI_JOB_INSERT(1): HMI auto-connects within 3.0s window -> logs P0916_SI_HMI_CONNECTED,
-    #      no SI_JOB_CONNECT_FALLBACK(3)
-    #    - Wait >= 75 ticks without wcp_airplay.active, then trigger arrives ->
-    #      logs P0916_SI_BOUNCE_STALE, enqueues REMOVE(2) then INSERT(1); if HMI does not activate
-    #      within 3.0s window, watcher performs 1x re-insert retry (REMOVE(2) -> INSERT(1) +
-    #      P0916_SI_HMI_RETRY_INSERT) and waits another 3.0s before enqueuing SI_JOB_CONNECT_FALLBACK(3)
-    #    - When wcp_airplay.active IS present and trigger arrives -> NO bounce!
-    #    - Clean stop exits watcher thread cleanly
     if g_virt_va and g_pend_va:
         fix2.files[trig] = bytearray()
         wstate = {
@@ -843,15 +962,15 @@ def verify_all(stock_si: Path, zig: str):
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                     elif action == 2:
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                        f_obj.arm.mem_write(dp2 + 0x498, struct.pack('<i', -1))
+                        f_obj.arm.mem_write(dp2 + dp_dev_off, struct.pack('<i', -1))
                     elif action == 3:
-                        f_obj.arm.mem_write(dp2 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp2 + dp_dev_off, struct.pack('<i', 0x5700))
 
             if seen_actions == [1] and not wstate['hmi_done']:
                 if usec == 100000:
                     wstate['hmi_ticks'] += 1
                     if wstate['hmi_ticks'] >= 2:
-                        f_obj.arm.mem_write(dp2 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp2 + dp_dev_off, struct.pack('<i', 0x5700))
                         wstate['hmi_done'] = True
             elif seen_actions == [1] and wstate['hmi_done'] and not wstate['bounced']:
                 if usec == 200000:
@@ -875,18 +994,16 @@ def verify_all(stock_si: Path, zig: str):
         assert si_wlog.count('P0916_SI_HMI_RETRY_INSERT\n') == 1, si_wlog
         assert stop not in fix2.files
 
-        # 7b. Cold-boot HMI discovery race: Phase 1 (3.0s) receives no HMI activation ->
-        #     Phase 2 re-insert retry (REMOVE -> INSERT + P0916_SI_HMI_RETRY_INSERT) succeeds
-        #     when HMI activates after 2 * 100ms, logging P0916_SI_HMI_CONNECTED with NO fallback
-        fix3 = SIFixture(candidate, syms)
+        # 7b. Cold-boot HMI discovery race
+        fix3 = SIFixture(candidate, syms, profile=profile)
         dp3 = INST_BASE + 0x108
-        fix3.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+        fix3.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
         fix3.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-        fix3.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-        fix3.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-        fix3.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
-        fix3.arm.mem_write(dp3 + 0x488, struct.pack('<i', -1))
-        fix3.arm.mem_write(dp3 + 0x498, struct.pack('<i', -1))
+        fix3.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+        fix3.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+        fix3.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
+        fix3.arm.mem_write(dp3 + dp_app_off, struct.pack('<i', -1))
+        fix3.arm.mem_write(dp3 + dp_dev_off, struct.pack('<i', -1))
         fix3.files[SI_LOG_PATH] = bytearray()
         fix3.files[trig] = bytearray()
         rstate = {'retry_ticks': 0, 'hmi_done': False}
@@ -903,15 +1020,15 @@ def verify_all(stock_si: Path, zig: str):
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                     elif action == 2:
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                        f_obj.arm.mem_write(dp3 + 0x498, struct.pack('<i', -1))
+                        f_obj.arm.mem_write(dp3 + dp_dev_off, struct.pack('<i', -1))
                     elif action == 3:
-                        f_obj.arm.mem_write(dp3 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp3 + dp_dev_off, struct.pack('<i', 0x5700))
 
             if seen_actions3 == [1, 2, 1] and not rstate['hmi_done']:
                 if usec == 100000:
                     rstate['retry_ticks'] += 1
                     if rstate['retry_ticks'] >= 2:
-                        f_obj.arm.mem_write(dp3 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp3 + dp_dev_off, struct.pack('<i', 0x5700))
                         rstate['hmi_done'] = True
             elif seen_actions3 == [1, 2, 1] and rstate['hmi_done'] and stop not in f_obj.files:
                 f_obj.files[stop] = bytearray()
@@ -925,18 +1042,16 @@ def verify_all(stock_si: Path, zig: str):
         assert 'P0916_SI_CONNECT_FALLBACK' not in si_wlog3, si_wlog3
         assert stop not in fix3.files
 
-        # 7c. Split-brain user reconnect: while g_virt_inserted=1, active_dev=0x5700 AND
-        #     wcp_airplay.active IS present, user click (g_user_reconnect_req=1) once cooldown
-        #     expires triggers REMOVE(2)->INSERT(1) bounce and HMI reconnects cleanly.
-        fix4 = SIFixture(candidate, syms)
+        # 7c. Split-brain user reconnect
+        fix4 = SIFixture(candidate, syms, profile=profile)
         dp4 = INST_BASE + 0x108
-        fix4.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+        fix4.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
         fix4.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-        fix4.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-        fix4.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-        fix4.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
-        fix4.arm.mem_write(dp4 + 0x488, struct.pack('<i', -1))
-        fix4.arm.mem_write(dp4 + 0x498, struct.pack('<i', -1))
+        fix4.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+        fix4.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+        fix4.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
+        fix4.arm.mem_write(dp4 + dp_app_off, struct.pack('<i', -1))
+        fix4.arm.mem_write(dp4 + dp_dev_off, struct.pack('<i', -1))
         fix4.files[SI_LOG_PATH] = bytearray()
         fix4.files[trig] = bytearray()
         ustate = {'hmi1': 0, 'hmi2': 0, 'idle': 0, 'clicked': False, 'bounced_ok': False}
@@ -953,15 +1068,15 @@ def verify_all(stock_si: Path, zig: str):
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                     elif action == 2:
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                        f_obj.arm.mem_write(dp4 + 0x498, struct.pack('<i', -1))
+                        f_obj.arm.mem_write(dp4 + dp_dev_off, struct.pack('<i', -1))
                     elif action == 3:
-                        f_obj.arm.mem_write(dp4 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp4 + dp_dev_off, struct.pack('<i', 0x5700))
 
             if seen_actions4 == [1] and ustate['hmi1'] < 2:
                 if usec == 100000:
                     ustate['hmi1'] += 1
                     if ustate['hmi1'] == 2:
-                        f_obj.arm.mem_write(dp4 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp4 + dp_dev_off, struct.pack('<i', 0x5700))
             elif seen_actions4 == [1] and not ustate['clicked']:
                 if usec == 200000:
                     ustate['idle'] += 1
@@ -973,7 +1088,7 @@ def verify_all(stock_si: Path, zig: str):
                 if usec == 100000:
                     ustate['hmi2'] += 1
                     if ustate['hmi2'] == 2:
-                        f_obj.arm.mem_write(dp4 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp4 + dp_dev_off, struct.pack('<i', 0x5700))
                         ustate['bounced_ok'] = True
             elif ustate['bounced_ok'] and stop not in f_obj.files:
                 f_obj.files[stop] = bytearray()
@@ -986,19 +1101,16 @@ def verify_all(stock_si: Path, zig: str):
         assert 'P0916_SI_BOUNCE_STALE' not in si_wlog4, si_wlog4
         assert 'P0916_SI_LATE_AIRPLAY_BOUNCE' not in si_wlog4, si_wlog4
 
-        # 7d. Late AirPlay auto-bounce (max 1x): waits >= 70 ticks without wcp_airplay.active,
-        #     then wcp_airplay.active arrives -> logs P0916_SI_LATE_AIRPLAY_BOUNCE and bounces once;
-        #     if the bounced session ALSO waits >= 70 ticks before wcp_airplay.active arrives,
-        #     it must NOT bounce a second time (no infinite bounce loop).
-        fix5 = SIFixture(candidate, syms)
+        # 7d. Late AirPlay auto-bounce (max 1x)
+        fix5 = SIFixture(candidate, syms, profile=profile)
         dp5 = INST_BASE + 0x108
-        fix5.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+        fix5.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
         fix5.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-        fix5.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-        fix5.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-        fix5.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
-        fix5.arm.mem_write(dp5 + 0x488, struct.pack('<i', -1))
-        fix5.arm.mem_write(dp5 + 0x498, struct.pack('<i', -1))
+        fix5.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+        fix5.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+        fix5.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
+        fix5.arm.mem_write(dp5 + dp_app_off, struct.pack('<i', -1))
+        fix5.arm.mem_write(dp5 + dp_dev_off, struct.pack('<i', -1))
         fix5.files[SI_LOG_PATH] = bytearray()
         fix5.files[trig] = bytearray()
         lstate = {'hmi1': 0, 'hmi2': 0, 'idle1': 0, 'idle2': 0, 'late1': False, 'late2': False, 'post_ticks': 0}
@@ -1015,16 +1127,16 @@ def verify_all(stock_si: Path, zig: str):
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                     elif action == 2:
                         f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                        f_obj.arm.mem_write(dp5 + 0x498, struct.pack('<i', -1))
+                        f_obj.arm.mem_write(dp5 + dp_dev_off, struct.pack('<i', -1))
                         f_obj.files.pop(active_flag, None)
                     elif action == 3:
-                        f_obj.arm.mem_write(dp5 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp5 + dp_dev_off, struct.pack('<i', 0x5700))
 
             if seen_actions5 == [1] and lstate['hmi1'] < 2:
                 if usec == 100000:
                     lstate['hmi1'] += 1
                     if lstate['hmi1'] == 2:
-                        f_obj.arm.mem_write(dp5 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp5 + dp_dev_off, struct.pack('<i', 0x5700))
             elif seen_actions5 == [1] and not lstate['late1']:
                 if usec == 200000:
                     lstate['idle1'] += 1
@@ -1035,7 +1147,7 @@ def verify_all(stock_si: Path, zig: str):
                 if usec == 100000:
                     lstate['hmi2'] += 1
                     if lstate['hmi2'] == 2:
-                        f_obj.arm.mem_write(dp5 + 0x498, struct.pack('<i', 0x5700))
+                        f_obj.arm.mem_write(dp5 + dp_dev_off, struct.pack('<i', 0x5700))
             elif seen_actions5 == [1, 2, 1] and not lstate['late2']:
                 if usec == 200000:
                     lstate['idle2'] += 1
@@ -1067,15 +1179,15 @@ def verify_all(stock_si: Path, zig: str):
         assert len(f_obj.allocs) == len(f_obj.freed)
 
     def make_ready_fix() -> tuple[SIFixture, int]:
-        f_obj = SIFixture(candidate, syms)
+        f_obj = SIFixture(candidate, syms, profile=profile)
         dp_addr = INST_BASE + 0x108
-        f_obj.arm.mem_write(0x1c6820, struct.pack('<I', INST_BASE))
+        f_obj.arm.mem_write(s_pinst, struct.pack('<I', INST_BASE))
         f_obj.arm.mem_write(INST_BASE + 0x11c, b'\x01')
-        f_obj.arm.mem_write(INST_BASE + 0xc44, struct.pack('<I', DSI_IMPL))
-        f_obj.arm.mem_write(0x1c4c30 + 3 * 4, struct.pack('<I', 0xfeed0001))
-        f_obj.arm.mem_write(0x1c5ff0 + 3 * 4, struct.pack('<I', 0xfeed0002))
-        f_obj.arm.mem_write(dp_addr + 0x488, struct.pack('<i', -1))
-        f_obj.arm.mem_write(dp_addr + 0x498, struct.pack('<i', -1))
+        f_obj.arm.mem_write(INST_BASE + dsi_impl_off, struct.pack('<I', DSI_IMPL))
+        f_obj.arm.mem_write(listener_arr + 3 * 4, struct.pack('<I', 0xfeed0001))
+        f_obj.arm.mem_write(ao_reg_arr + 3 * 4, struct.pack('<I', 0xfeed0002))
+        f_obj.arm.mem_write(dp_addr + dp_app_off, struct.pack('<i', -1))
+        f_obj.arm.mem_write(dp_addr + dp_dev_off, struct.pack('<i', -1))
         f_obj.files[SI_LOG_PATH] = bytearray()
         return f_obj, dp_addr
 
@@ -1123,7 +1235,7 @@ def verify_all(stock_si: Path, zig: str):
     assert bytes(fix8e.arm.mem_read(g_ins_name_va, 16)) == b'PhoneOne (WiFi)\x00'
 
     # Active session (wcp_airplay.active present, active_dev=0x5700): name change + trigger MUST NOT bounce
-    fix8e.arm.mem_write(dp8e + 0x498, struct.pack('<i', 0x5700))
+    fix8e.arm.mem_write(dp8e + dp_dev_off, struct.pack('<i', 0x5700))
     fix8e.files[active_flag] = bytearray()
     fix8e.files[SI_PEER_NAME_PATH] = bytearray(b'PhoneTwo\n')
     fix8e.files[trig] = bytearray()
@@ -1150,7 +1262,7 @@ def verify_all(stock_si: Path, zig: str):
     fix8e2.files[SI_PEER_NAME_PATH] = bytearray(b'PhoneOne\n')
     run_job_sync(fix8e2, 1)
     assert fix8e2.inserted_names[-1] == 'PhoneOne (WiFi)'
-    fix8e2.arm.mem_write(dp8e2 + 0x498, struct.pack('<i', 0x5700))
+    fix8e2.arm.mem_write(dp8e2 + dp_dev_off, struct.pack('<i', 0x5700))
     fix8e2.files[SI_PEER_NAME_PATH] = bytearray(b'PhoneTwo\n')
     fix8e2.files[trig] = bytearray()
     seen_8e = []
@@ -1167,11 +1279,11 @@ def verify_all(stock_si: Path, zig: str):
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                 elif action == 2:
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                    f_obj.arm.mem_write(dp8e2 + 0x498, struct.pack('<i', -1))
+                    f_obj.arm.mem_write(dp8e2 + dp_dev_off, struct.pack('<i', -1))
         if seen_8e == [2, 1] and not estate_idle['done'] and usec == 100000:
             estate_idle['hmi'] += 1
             if estate_idle['hmi'] >= 2:
-                f_obj.arm.mem_write(dp8e2 + 0x498, struct.pack('<i', 0x5700))
+                f_obj.arm.mem_write(dp8e2 + dp_dev_off, struct.pack('<i', 0x5700))
                 estate_idle['done'] = True
         elif estate_idle['done'] and stop not in f_obj.files:
             f_obj.files[stop] = bytearray()
@@ -1186,7 +1298,7 @@ def verify_all(stock_si: Path, zig: str):
 
     # Free the 3 mocked watcher jobs before synchronous REMOVE -> INSERT check
     for ptr in sorted(set(fix8e2.allocs) - fix8e2.freed):
-        fix8e2.call(0x115090, r0=ptr)
+        fix8e2.call(free_plt, r0=ptr)
 
     # Execute real REMOVE -> INSERT cycle and confirm g_inserted_name clears then updates to PhoneTwo (WiFi)
     fix8e2.arm.mem_write(g_virt_va, struct.pack('<I', 1))
@@ -1202,30 +1314,30 @@ def verify_all(stock_si: Path, zig: str):
     sta_ready = '/ramdisk/p0916-btstack-trial/sta.ready'
     auth_peer = '/ramdisk/p0916-btstack-trial/auth_peer.bin'
 
-    # 9a. Direct hook checks at 0x17ca28 (insertPresentDevice) and 0x16a158 (removePresentDevice)
+    # 9a. Direct hook checks at insertPresentDevice and removePresentDevice
     fix9a, dp9a = make_ready_fix()
     info_va = SCRATCH_BASE + 0x3a000
     # Non-CarPlay USB device (dev_id=1, conn_method=1) -> g_wired_cp_present stays 0
     fix9a.arm.mem_write(info_va, b'\x00' * 0x9c)
     fix9a.arm.mem_write(info_va + 0x14, struct.pack('<I', 1))
-    fix9a.call(SI_INSERT_PRESENT_SITE, r0=dp9a, r1=1, r2=info_va, stop_at={0x17ca2c})
+    fix9a.call(insert_present_site, r0=dp9a, r1=1, r2=info_va, stop_at={insert_present_site + 4})
     assert struct.unpack_from('<I', fix9a.arm.mem_read(g_wired_va, 4), 0)[0] == 0
     # CarPlay USB iPhone (dev_id=2, conn_method=2) -> g_wired_cp_present becomes 1
     fix9a.arm.mem_write(info_va + 0x14, struct.pack('<I', 2))
-    fix9a.call(SI_INSERT_PRESENT_SITE, r0=dp9a, r1=2, r2=info_va, stop_at={0x17ca2c})
+    fix9a.call(insert_present_site, r0=dp9a, r1=2, r2=info_va, stop_at={insert_present_site + 4})
     assert struct.unpack_from('<I', fix9a.arm.mem_read(g_wired_va, 4), 0)[0] == 1
     # Removing virtual 0x5700 leaves g_wired_cp_present == 1
-    fix9a.call(SI_REMOVE_PRESENT_SITE, r0=dp9a, r1=0x5700)
+    fix9a.call(remove_present_site, r0=dp9a, r1=0x5700)
     assert struct.unpack_from('<I', fix9a.arm.mem_read(g_wired_va, 4), 0)[0] == 1
     # Removing wired dev_id=2 clears g_wired_cp_present to 0
-    fix9a.call(SI_REMOVE_PRESENT_SITE, r0=dp9a, r1=2)
+    fix9a.call(remove_present_site, r0=dp9a, r1=2)
     assert struct.unpack_from('<I', fix9a.arm.mem_read(g_wired_va, 4), 0)[0] == 0
 
     # 9b & 9c. Active wireless yields on wired CarPlay arrival, blocks re-insert while wired,
     #          holds wired_carplay.active across 9 ticks (< 2.0s), then clears on tick 10 & resumes
     fix9b, dp9b = make_ready_fix()
     fix9b.arm.mem_write(g_virt_va, struct.pack('<I', 1))
-    fix9b.arm.mem_write(dp9b + 0x498, struct.pack('<i', 0x5700))
+    fix9b.arm.mem_write(dp9b + dp_dev_off, struct.pack('<i', 0x5700))
     fix9b.files[active_flag] = bytearray()
     fix9b.files[sta_ready] = bytearray()
     fix9b.files[auth_peer] = bytearray(b'\x11\x22\x33\x44\x55\x66')
@@ -1243,7 +1355,7 @@ def verify_all(stock_si: Path, zig: str):
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                 elif action == 2:
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                    f_obj.arm.mem_write(dp9b + 0x498, struct.pack('<i', -1))
+                    f_obj.arm.mem_write(dp9b + dp_dev_off, struct.pack('<i', -1))
                     f_obj.files.pop(active_flag, None)
                     # Simulate hook teardown writing wcp_manual_disc.flag unless suppressed
                     f_obj.files[manual_disc] = bytearray()
@@ -1251,14 +1363,14 @@ def verify_all(stock_si: Path, zig: str):
             if state9b['phase'] == 3 and usec == 100000 and seen_9b == [2, 1]:
                 state9b['resumed_hmi'] += 1
                 if state9b['resumed_hmi'] >= 2:
-                    f_obj.arm.mem_write(dp9b + 0x498, struct.pack('<i', 0x5700))
+                    f_obj.arm.mem_write(dp9b + dp_dev_off, struct.pack('<i', 0x5700))
                     state9b['phase'] = 4
             return
 
         if state9b['phase'] == 0:
             # Inject wired CarPlay arrival on first tick
             f_obj.arm.mem_write(g_wired_va, struct.pack('<I', 1))
-            f_obj.arm.mem_write(dp9b + 0x498, struct.pack('<i', 2))
+            f_obj.arm.mem_write(dp9b + dp_dev_off, struct.pack('<i', 2))
             state9b['phase'] = 1
         elif state9b['phase'] == 1:
             state9b['wired_ticks'] += 1
@@ -1270,7 +1382,7 @@ def verify_all(stock_si: Path, zig: str):
                 assert trig not in f_obj.files
                 assert seen_9b == [2], f'expected only yield REMOVE while wired, got {seen_9b}'
                 f_obj.arm.mem_write(g_wired_va, struct.pack('<I', 0))
-                f_obj.arm.mem_write(dp9b + 0x498, struct.pack('<i', -1))
+                f_obj.arm.mem_write(dp9b + dp_dev_off, struct.pack('<i', -1))
                 state9b['phase'] = 2
         elif state9b['phase'] == 2:
             state9b['unplug_ticks'] += 1
@@ -1295,11 +1407,11 @@ def verify_all(stock_si: Path, zig: str):
 
     # Also verify p0916_si_on_proc_start with active_dev=2 leaves dio_manager 100% stock
     fix.arm.mem_write(g_started_va, struct.pack('<I', 1))
-    fix.arm.mem_write(dp + 0x498, struct.pack('<i', 2))
+    fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 2))
     proc9b = build_proc('/mnt/app/eso/bin/apps/dio_manager', stock_envs)
     fix.files[SI_LOG_PATH].clear()
     fix.on_usleep = None
-    assert fix.call(SI_PROC_START_SITE, r0=proc9b, stop_at={0x18c5e4}) == 42
+    assert fix.call(proc_start_site, r0=proc9b, stop_at={proc_start_site + 4}) == 42
     assert read_envs(proc9b) == stock_envs
     assert b'P0916_SI_PROC_START_WIRED\n' in fix.files[SI_LOG_PATH]
     destroy_proc(proc9b)
@@ -1328,10 +1440,10 @@ def verify_all(stock_si: Path, zig: str):
     assert b'P0916_SI_WIRED_CLEARED\n' in bytes(fix9d.files[SI_LOG_PATH])
 
     # 9e. Startup main hook cleans stale wired_carplay.active
-    fix9e = SIFixture(candidate, syms)
+    fix9e = SIFixture(candidate, syms, profile=profile)
     fix9e.files[SI_WIRED_ACTIVE_PATH] = bytearray()
     fix9e.arm.mem_write(g_wired_va, struct.pack('<I', 1))
-    fix9e.call(SI_MAIN_SITE, r0=1, r1=0, stop_at={0x16352c})
+    fix9e.call(main_site, r0=1, r1=0, stop_at={main_site + 4})
     assert SI_WIRED_ACTIVE_PATH not in fix9e.files
     assert struct.unpack_from('<I', fix9e.arm.mem_read(g_wired_va, 4), 0)[0] == 0
 
@@ -1339,8 +1451,7 @@ def verify_all(stock_si: Path, zig: str):
     g_deact_va = syms['g_virt_deactivated']
     dial_req = '/ramdisk/p0916-btstack-trial/wcp_bt_dial.req'
 
-    # 10a. Cold-boot peer name wait hit: waits while auth_peer_name.txt absent (preserving trigger),
-    #      then inserts immediately when auth_peer_name.txt appears at tick 3 (UTF-8 enc=3, no timeout log)
+    # 10a. Cold-boot peer name wait hit
     fix10a, dp10a = make_ready_fix()
     fix10a.files[trig] = bytearray()
     state10a = {'wait_ticks': 0, 'hmi_ticks': 0, 'done': False}
@@ -1357,7 +1468,7 @@ def verify_all(stock_si: Path, zig: str):
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                 elif action == 2:
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                    f_obj.arm.mem_write(dp10a + 0x498, struct.pack('<i', -1))
+                    f_obj.arm.mem_write(dp10a + dp_dev_off, struct.pack('<i', -1))
         if not seen10a and usec == 200000:
             assert trig in f_obj.files
             state10a['wait_ticks'] += 1
@@ -1366,7 +1477,7 @@ def verify_all(stock_si: Path, zig: str):
         elif seen10a == [1] and not state10a['done'] and usec == 100000:
             state10a['hmi_ticks'] += 1
             if state10a['hmi_ticks'] >= 2:
-                f_obj.arm.mem_write(dp10a + 0x498, struct.pack('<i', 0x5700))
+                f_obj.arm.mem_write(dp10a + dp_dev_off, struct.pack('<i', 0x5700))
                 state10a['done'] = True
         elif state10a['done'] and stop not in f_obj.files:
             f_obj.files[stop] = bytearray()
@@ -1378,12 +1489,12 @@ def verify_all(stock_si: Path, zig: str):
     assert 'P0916_SI_NAME_WAIT_TMO' not in log10a, log10a
     assert 'P0916_SI_HMI_CONNECTED' in log10a, log10a
     for ptr in sorted(set(fix10a.allocs) - fix10a.freed):
-        fix10a.call(0x115090, r0=ptr)
+        fix10a.call(free_plt, r0=ptr)
     fix10a.arm.mem_write(g_virt_va, struct.pack('<I', 0))
     run_job_sync(fix10a, 1)
     assert fix10a.inserted_names == ['小明的 iPhone (WiFi)']
 
-    # 10b. Cold-boot peer name wait timeout: waits 5 ticks then logs P0916_SI_NAME_WAIT_TMO & falls back cleanly
+    # 10b. Cold-boot peer name wait timeout
     fix10b, dp10b = make_ready_fix()
     fix10b.files[trig] = bytearray()
     state10b = {'wait_ticks': 0, 'hmi_ticks': 0, 'done': False}
@@ -1400,7 +1511,7 @@ def verify_all(stock_si: Path, zig: str):
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 1))
                 elif action == 2:
                     f_obj.arm.mem_write(g_virt_va, struct.pack('<I', 0))
-                    f_obj.arm.mem_write(dp10b + 0x498, struct.pack('<i', -1))
+                    f_obj.arm.mem_write(dp10b + dp_dev_off, struct.pack('<i', -1))
         if not seen10b and usec == 200000:
             state10b['wait_ticks'] += 1
             if state10b['wait_ticks'] <= 5:
@@ -1408,7 +1519,7 @@ def verify_all(stock_si: Path, zig: str):
         elif seen10b == [1] and not state10b['done'] and usec == 100000:
             state10b['hmi_ticks'] += 1
             if state10b['hmi_ticks'] >= 2:
-                f_obj.arm.mem_write(dp10b + 0x498, struct.pack('<i', 0x5700))
+                f_obj.arm.mem_write(dp10b + dp_dev_off, struct.pack('<i', 0x5700))
                 state10b['done'] = True
         elif state10b['done'] and stop not in f_obj.files:
             f_obj.files[stop] = bytearray()
@@ -1420,31 +1531,29 @@ def verify_all(stock_si: Path, zig: str):
     log10b = fix10b.files[SI_LOG_PATH].decode('ascii')
     assert log10b.count('P0916_SI_NAME_WAIT_TMO\n') == 1, log10b
     for ptr in sorted(set(fix10b.allocs) - fix10b.freed):
-        fix10b.call(0x115090, r0=ptr)
+        fix10b.call(free_plt, r0=ptr)
     fix10b.arm.mem_write(g_virt_va, struct.pack('<I', 0))
     run_job_sync(fix10b, 1)
     assert fix10b.inserted_names == ['Wireless CarPlay']
 
-    # 10c/10d/10e/10g. Direct ARM32 hook verification for 0x18138c (disconnect), 0x165894 (restart DEACTIVATED),
-    #                  0x183c74 (connect), and real USB device pass-through
+    # 10c/10d/10e/10g. Direct ARM32 hook verification for disconnect, restart DEACTIVATED, connect, and real USB pass-through
     fix10h, dp10h = make_ready_fix()
-    fix10h.call(SI_MAIN_SITE, r0=0, r1=0, stop_at={0x16352c})
+    fix10h.call(main_site, r0=0, r1=0, stop_at={main_site + 4})
     fix10h.files[SI_LOG_PATH].clear()
-    fix10h.arm.mem_write(0x1c3994, struct.pack('<I', DSI_IMPL + 0x100))
-    fix10h.arm.mem_write(DSI_IMPL + 0x100, struct.pack('<I', 2))
+    if cfg['trace_ptr_va'] is not None:
+        fix10h.arm.mem_write(cfg['trace_ptr_va'], struct.pack('<I', DSI_IMPL + 0x100))
+        fix10h.arm.mem_write(DSI_IMPL + 0x100, struct.pack('<I', 2))
 
-    # 10c-idle. HMI disconnectDevice(0x5700) while 0x5700 is NOT active (-1 or wired id=14) ->
-    #           logs P0916_SI_USER_DISC_IDLE, does NOT touch manual_disc or unlink trigger/dial_req,
-    #           leaves g_virt_deactivated=0, and still tail-calls stock 0x165078
+    # 10c-idle. HMI disconnectDevice(0x5700) while 0x5700 is NOT active (-1 or wired id=14)
     for idle_dev in (-1, 14):
-        fix10h.arm.mem_write(dp10h + 0x498, struct.pack('<i', idle_dev))
+        fix10h.arm.mem_write(dp10h + dp_dev_off, struct.pack('<i', idle_dev))
         fix10h.files[trig] = bytearray()
         fix10h.files[dial_req] = bytearray()
         fix10h.files.pop(manual_disc, None)
         fix10h.files[SI_LOG_PATH].clear()
         fix10h.events.clear()
-        fix10h.call(SI_DISCONNECT_SITE, r0=INST_BASE, r1=0x5700, stop_at={0x181390})
-        assert fix10h.hit_targets == [0x181390]
+        fix10h.call(disconnect_site, r0=INST_BASE, r1=0x5700, stop_at={disconnect_site + 4})
+        assert fix10h.hit_targets == [disconnect_site + 4]
         assert ('disconnect_stock', INST_BASE, 0x5700) in fix10h.events
         assert manual_disc not in fix10h.files
         assert trig in fix10h.files and dial_req in fix10h.files
@@ -1454,72 +1563,82 @@ def verify_all(stock_si: Path, zig: str):
         assert b'P0916_SI_USER_DISC_IDLE\n' in log10h_idle
 
     fix10h.files[SI_LOG_PATH].clear()
-    fix10h.arm.mem_write(dp10h + 0x498, struct.pack('<i', 0x5700))
+    fix10h.arm.mem_write(dp10h + dp_dev_off, struct.pack('<i', 0x5700))
     fix10h.files[trig] = bytearray()
     fix10h.files[dial_req] = bytearray()
     fix10h.events.clear()
 
-    # 10c. HMI disconnectDevice(0x5700) at 0x18138c -> creates manual_disc, removes trigger & dial_req,
-    #      sets g_virt_deactivated=1, logs P0916_SI_USER_DISCONNECT, tail-calls stock 0x165078
-    fix10h.call(SI_DISCONNECT_SITE, r0=INST_BASE, r1=0x5700, stop_at={0x181390})
-    assert fix10h.hit_targets == [0x181390]
+    # 10c. HMI disconnectDevice(0x5700)
+    fix10h.call(disconnect_site, r0=INST_BASE, r1=0x5700, stop_at={disconnect_site + 4})
+    assert fix10h.hit_targets == [disconnect_site + 4]
     assert manual_disc in fix10h.files
     assert trig not in fix10h.files and dial_req not in fix10h.files
     assert struct.unpack_from('<I', fix10h.arm.mem_read(g_deact_va, 4), 0)[0] == 1
     assert ('disconnect_stock', INST_BASE, 0x5700) in fix10h.events
     assert b'P0916_SI_USER_DISCONNECT\n' in bytes(fix10h.files[SI_LOG_PATH])
 
-    # 10d-1. onEvent_restartRequest stock check (0x165870..0x1658a4) while g_virt_deactivated=1 & active=0x5700 ->
-    #        hook returns 1, logs P0916_SI_DEACT_BLOCK, stock hasDeviceFlag NOT called, dp[0x4e4] stays 0
+    # 10d-1. onEvent_restartRequest while g_virt_deactivated=1 & active=0x5700
     fix10h.events.clear()
-    fix10h.arm.mem_write(dp10h + 0x4e4, b'\x00')
-    fix10h.call(0x165870, r0=INST_BASE, stop_at={0x1658a8, 0x1658bc})
-    assert fix10h.hit_targets == [0x1658a8]
-    assert bytes(fix10h.arm.mem_read(dp10h + 0x4e4, 1)) == b'\x00'
-    assert not any(ev[0] == 'has_device_flag' for ev in fix10h.events)
-    assert b'P0916_SI_DEACT_BLOCK\n' in bytes(fix10h.files[SI_LOG_PATH])
+    fix10h.arm.mem_write(dp10h + dp_rst_off, b'\x00')
+    if clu7:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_resume_stop']})
+        assert fix10h.hit_targets == [cfg['restart_resume_stop']]
+        assert bytes(fix10h.arm.mem_read(dp10h + dp_rst_off, 1)) == b'\x00'
+        assert b'P0916_SI_DEACT_BLOCK\n' in bytes(fix10h.files[SI_LOG_PATH])
+    else:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_block_stop'], cfg['restart_allow_stop']})
+        assert fix10h.hit_targets == [cfg['restart_block_stop']]
+        assert bytes(fix10h.arm.mem_read(dp10h + dp_rst_off, 1)) == b'\x00'
+        assert not any(ev[0] == 'has_device_flag' for ev in fix10h.events)
+        assert b'P0916_SI_DEACT_BLOCK\n' in bytes(fix10h.files[SI_LOG_PATH])
 
-    # 10e. HMI connectDevice(0x5700) at 0x183c74 -> clears g_virt_deactivated, unlinks manual_disc,
-    #      logs P0916_SI_USER_CONNECT, tail-calls stock 0x166a00
+    # 10e. HMI connectDevice(0x5700)
     fix10h.events.clear()
-    fix10h.call(SI_CONNECT_SITE, r0=INST_BASE, r1=0x5700, r2=0, stop_at={0x183c78})
-    assert fix10h.hit_targets == [0x183c78]
+    fix10h.call(connect_site, r0=INST_BASE, r1=0x5700, r2=0, stop_at={connect_site + 4})
+    assert fix10h.hit_targets == [connect_site + 4]
     assert manual_disc not in fix10h.files
     assert struct.unpack_from('<I', fix10h.arm.mem_read(g_deact_va, 4), 0)[0] == 0
     assert ('connect', INST_BASE, 0x5700, 0) in fix10h.events
     assert b'P0916_SI_USER_CONNECT\n' in bytes(fix10h.files[SI_LOG_PATH])
 
-    # 10d-2. Passive disconnect (g_virt_deactivated=0) -> calls stock hasDeviceFlag(0x169018), returns 0,
-    #        sets dp[0x4e4]=1 and branches to 0x1658bc (auto-restart preserved!)
+    # 10d-2. Passive disconnect (g_virt_deactivated=0) -> auto-restart preserved
     fix10h.events.clear()
     fix10h.has_flag_rc = 0
-    fix10h.arm.mem_write(dp10h + 0x4e4, b'\x00')
-    fix10h.call(0x165870, r0=INST_BASE, stop_at={0x1658a8, 0x1658bc})
-    assert fix10h.hit_targets == [0x1658bc]
-    assert bytes(fix10h.arm.mem_read(dp10h + 0x4e4, 1)) == b'\x01'
-    assert any(ev[0] == 'has_device_flag' and ev[2] == 0x5700 for ev in fix10h.events)
+    fix10h.arm.mem_write(dp10h + dp_rst_off, b'\x00')
+    if clu7:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_resume_stop']})
+        assert fix10h.hit_targets == [cfg['restart_resume_stop']]
+        assert bytes(fix10h.arm.mem_read(dp10h + dp_rst_off, 1)) == b'\x01'
+    else:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_block_stop'], cfg['restart_allow_stop']})
+        assert fix10h.hit_targets == [cfg['restart_allow_stop']]
+        assert bytes(fix10h.arm.mem_read(dp10h + dp_rst_off, 1)) == b'\x01'
+        assert any(ev[0] == 'has_device_flag' and ev[2] == 0x5700 for ev in fix10h.events)
 
     # 10g. Real USB device (id=14) through all 3 hooks -> 100% stock pass-through, zero wireless side effects
     fix10h.files[SI_LOG_PATH].clear()
     fix10h.files[trig] = bytearray()
     fix10h.events.clear()
-    fix10h.arm.mem_write(dp10h + 0x498, struct.pack('<i', 14))
-    fix10h.arm.mem_write(dp10h + 0x4e4, b'\x00')
-    fix10h.call(SI_DISCONNECT_SITE, r0=INST_BASE, r1=14, stop_at={0x181390})
+    fix10h.arm.mem_write(dp10h + dp_dev_off, struct.pack('<i', 14))
+    fix10h.arm.mem_write(dp10h + dp_rst_off, b'\x00')
+    fix10h.call(disconnect_site, r0=INST_BASE, r1=14, stop_at={disconnect_site + 4})
     assert ('disconnect_stock', INST_BASE, 14) in fix10h.events
     assert manual_disc not in fix10h.files and trig in fix10h.files
     assert struct.unpack_from('<I', fix10h.arm.mem_read(g_deact_va, 4), 0)[0] == 0
-    fix10h.call(0x165870, r0=INST_BASE, stop_at={0x1658a8, 0x1658bc})
-    assert fix10h.hit_targets == [0x1658bc]
-    assert bytes(fix10h.arm.mem_read(dp10h + 0x4e4, 1)) == b'\x01'
+    if clu7:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_resume_stop']})
+        assert fix10h.hit_targets == [cfg['restart_resume_stop']]
+    else:
+        fix10h.call(cfg['restart_fn'], r0=INST_BASE, stop_at={cfg['restart_block_stop'], cfg['restart_allow_stop']})
+        assert fix10h.hit_targets == [cfg['restart_allow_stop']]
+    assert bytes(fix10h.arm.mem_read(dp10h + dp_rst_off, 1)) == b'\x01'
     fix10h.files[manual_disc] = bytearray()
-    fix10h.call(SI_CONNECT_SITE, r0=INST_BASE, r1=14, r2=0, stop_at={0x183c78})
+    fix10h.call(connect_site, r0=INST_BASE, r1=14, r2=0, stop_at={connect_site + 4})
     assert ('connect', INST_BASE, 14, 0) in fix10h.events
     assert manual_disc in fix10h.files
     assert bytes(fix10h.files[SI_LOG_PATH]) == b''
 
-    # 10f. si_watcher_thread under manual_disc: suppresses & cleans stray trigger without inserting/bouncing,
-    #      and auto-clears g_virt_deactivated when wcp_manual_disc.flag is removed externally
+    # 10f. si_watcher_thread under manual_disc
     fix10f, dp10f = make_ready_fix()
     fix10f.arm.mem_write(g_deact_va, struct.pack('<I', 1))
     fix10f.files[manual_disc] = bytearray()
@@ -1542,14 +1661,15 @@ def verify_all(stock_si: Path, zig: str):
     assert not any(ev[0] == 'ao_enqueue' for ev in fix10f.events)
     assert b'P0916_SI_DEACT_CLEARED\n' in bytes(fix10f.files[SI_LOG_PATH])
 
-    print('PASS: SI link check + all smartphone_integrator ARM32 Unicorn SCTLR.A=1 tests passed.')
+    print(f'PASS: [{profile}] SI link check + all smartphone_integrator ARM32 Unicorn SCTLR.A=1 tests passed.')
 
 
 def main():
     maybe_add_emulator_path()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stock_si', nargs='?', type=Path,
-                        help='stock P0916 smartphone_integrator (or set P0916_APPIMG)')
+                        help='stock smartphone_integrator binary (or set P0916_APPIMG)')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--zig', default=ZIG_DEFAULT)
     args = parser.parse_args()
     stock_si = args.stock_si
@@ -1557,8 +1677,9 @@ def main():
         appimg = os.environ.get('P0916_APPIMG')
         if not appimg:
             parser.error('pass stock smartphone_integrator path or set P0916_APPIMG')
-        stock_si = Path(appimg) / 'eso' / 'bin' / 'apps' / 'smartphone_integrator'
-    verify_all(stock_si, args.zig)
+        cand = Path(appimg) / 'eso' / 'bin' / 'apps' / 'smartphone_integrator'
+        stock_si = cand if cand.is_file() else Path(appimg) / 'smartphone_integrator'
+    verify_all(stock_si, args.zig, profile=args.profile)
 
 
 if __name__ == '__main__':

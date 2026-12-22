@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 from build_wcp_mfi_tools import build_one_tool, resolve_qnx_sdk
 from build_wcp_wifi_cfg import default_zig
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 
 BUILD_DIR = Path(os.environ.get('WCP_BUILD_DIR') or Path(__file__).resolve().parents[1] / 'local').resolve()
@@ -34,16 +35,19 @@ class Profile:
     candidate_sha1: str
 
     def inputs(self, app_image: Path, candidates_dir: Path = BUILD_DIR) -> tuple[bytes, bytes]:
-        original = (app_image / 'eso/bin/apps' / self.name).read_bytes()
+        stock_path = app_image / 'eso/bin/apps' / self.name
+        if not stock_path.is_file():
+            stock_path = app_image / self.name
+        original = stock_path.read_bytes()
         candidate = (candidates_dir / self.candidate).read_bytes()
         self.check(original, candidate)
         return original, candidate
 
     def check(self, original: bytes, candidate: bytes) -> None:
         if sha1(original).hexdigest() != self.original_sha1:
-            raise ValueError(f'{self.name}: unexpected stock image, expected P0916')
+            raise ValueError(f'{self.name}: unexpected stock image, expected {self.original_sha1[:8]}')
         if sha1(candidate).hexdigest() != self.candidate_sha1:
-            raise ValueError(f'{self.name}: unexpected candidate, expected approved P0916 candidate SHA-1')
+            raise ValueError(f'{self.name}: unexpected candidate, expected {self.candidate_sha1[:8]}')
 
 
 PROFILES = (
@@ -54,6 +58,30 @@ PROFILES = (
     Profile('connectionmanager', 'connectionmanager.patched',
             '34ba56a1f48400f2bb5a9421d16c19422d6a1df3', 'dfb98db910e4e78152032bf5f07fecdf37b8dcfb'),
 )
+
+PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
+    'p0916': PROFILES,
+    'k0730_052prod': (
+        Profile('btstack', 'btstack.patched',
+                '836a0e7c137e17d624a2a60fbff1ebb384c01b19', '4844ac2cf2411f69243221e48ca222d4d9329b5c'),
+        Profile('smartphone_integrator', 'smartphone_integrator.patched',
+                'c4ac9fcf5d04bae5ef5251035150ee7a565f70c1', '64a0cd068ad632b49408c554e804a29b987e32b4'),
+        Profile('connectionmanager', 'connectionmanager.patched',
+                'f981f14a4f6da84616c74cacc0bd7c8a759ad89a', '5be7fef492e6696138403221459b37188ee99b74'),
+    ),
+}
+
+
+def get_patch_profiles(profile: str = 'p0916') -> tuple[Profile, ...]:
+    resolve_profile(profile)
+    return PROFILE_PATCH_SETS[profile]
+
+
+def default_patch_output(profile: str = 'p0916') -> Path:
+    resolve_profile(profile)
+    if profile == 'p0916' or os.environ.get('WCP_PATCH_DIR'):
+        return OUTPUT
+    return (BUILD_DIR / profile / 'patch').resolve()
 
 
 def make_patch(original: bytes, target: bytes) -> bytes:
@@ -112,12 +140,17 @@ def make_patch(original: bytes, target: bytes) -> bytes:
 
 
 def build(app_image: Path, *, zig: str | None = None, sdk_lib: Path | None = None,
-          candidates_dir: Path = BUILD_DIR, out_dir: Path = OUTPUT):
+          candidates_dir: Path | None = None, out_dir: Path | None = None, profile: str = 'p0916'):
+    patch_profiles = get_patch_profiles(profile)
+    cand_dir = candidates_dir if candidates_dir is not None else (
+        BUILD_DIR if (profile == 'p0916' or os.environ.get('WCP_BUILD_DIR')) else (BUILD_DIR / profile).resolve()
+    )
+    target_dir = out_dir if out_dir is not None else default_patch_output(profile)
     # Validate every pair before replacing any local patch artifact.
-    patches = {p.name: make_patch(*p.inputs(app_image, candidates_dir)) for p in PROFILES}
+    patches = {p.name: make_patch(*p.inputs(app_image, cand_dir)) for p in patch_profiles}
     sdk_dir, headers, libc = resolve_qnx_sdk(sdk_lib)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out_dir) as td:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target_dir) as td:
         stage = Path(td)
         build_one_tool('wcp_patch.c', stage / 'wcp_patch', zig_bin=zig or default_zig(),
                        sdk_dir=sdk_dir, headers=headers, libc_so=libc)
@@ -125,17 +158,18 @@ def build(app_image: Path, *, zig: str | None = None, sdk_lib: Path | None = Non
             (stage / f'{name}.wcpatch').write_bytes(patch)
             print(f'{name}.wcpatch: {len(patch)} bytes, {HEADER.unpack_from(patch)[3]} records')
         for path in list(stage.iterdir()):
-            path.replace(out_dir / path.name)
-    print(f'WCPATCH1 total: {sum(map(len, patches.values()))} bytes in {out_dir}')
+            path.replace(target_dir / path.name)
+    print(f'WCPATCH1 [{profile}] total: {sum(map(len, patches.values()))} bytes in {target_dir}')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('app_image', type=Path, help='local stock export containing eso/bin/apps')
+    parser.add_argument('app_image', type=Path, help='local stock export containing eso/bin/apps or flat stock binaries')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--zig')
     parser.add_argument('--sdk-lib', type=Path)
-    parser.add_argument('--candidates-dir', type=Path, default=BUILD_DIR)
-    parser.add_argument('--out-dir', type=Path, default=OUTPUT)
+    parser.add_argument('--candidates-dir', type=Path, default=None)
+    parser.add_argument('--out-dir', type=Path, default=None)
     args = parser.parse_args()
     build(args.app_image, zig=args.zig, sdk_lib=args.sdk_lib,
-          candidates_dir=args.candidates_dir, out_dir=args.out_dir)
+          candidates_dir=args.candidates_dir, out_dir=args.out_dir, profile=args.profile)

@@ -1,0 +1,371 @@
+"""Static firmware profile registry for Audi MHI2 wireless CarPlay builds.
+
+Supported profiles:
+- p0916: Audi MHI2 CN AU37x P0916 (MU0916) / P1003
+- k0730_052prod: Audi MHI2 CN AUG22 K0730 (MU0729, CLU7_MMX2_AU_CN_G22_052PROD)
+
+Reserved profiles:
+- k0730_053prod: Offline firmware package variant (reserved for future enablement)
+"""
+
+from dataclasses import dataclass
+
+from p0916_dio_si_audit import EXPECTED_SI_SHA, SI_PROVEN_WORDS
+
+
+SUPPORTED_PROFILES = ('p0916', 'k0730_052prod')
+RESERVED_PROFILES = ('k0730_053prod',)
+ALL_PROFILES = SUPPORTED_PROFILES + RESERVED_PROFILES
+
+
+@dataclass(frozen=True)
+class CmProfile:
+    size: int
+    sha1: str
+    sha256: str
+    rx_file_size: int
+    proven_words: dict[int, int]
+    patches: dict[int, tuple[int, int]]
+    count_func: int
+    count_caller: int
+    expected_changed_offsets: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class SiProfile:
+    sha256: str
+    ld_relpath: str
+    table_va: int
+    code_va: int
+    state_va: int
+    write_plt: int
+    exit_plt: int
+    sites: tuple[tuple[int, str, bool], ...]
+    required_plt: dict[int, str]
+    proven_words: dict[int, int]
+
+
+@dataclass(frozen=True)
+class BtProfile:
+    sha256: str
+    ld_relpath: str
+    table_va: int
+    code_va: int
+    state_va: int
+    start_site: int
+    start_resume: int
+    stop_sites: tuple[int, ...]
+    stock_shutdown: int
+    eir_site: int
+    stock_plt: dict[int, str]
+    trace_write_plt: int
+    discovery_unlink_plt: int
+    auth_resp_plt: dict[int, str]
+    eir_words: dict[int, int]
+    proven_words: dict[int, int]
+    use_p0916_audit: bool
+
+
+@dataclass(frozen=True)
+class FirmwareProfile:
+    name: str
+    c_macro: str
+    cm: CmProfile
+    si: SiProfile
+    bt: BtProfile
+
+
+P0916_PROFILE = FirmwareProfile(
+    name='p0916',
+    c_macro='WCP_PROFILE_P0916',
+    cm=CmProfile(
+        size=758431,
+        sha1='34ba56a1f48400f2bb5a9421d16c19422d6a1df3',
+        sha256='fc97d4fe20d1a3e8adcf73ab7a00e47baa98552689934fbf8823f6da8417104b',
+        rx_file_size=0xb5760,
+        proven_words={
+            0x160c80: 0xe92d4ff0,
+            0x16104c: 0xe59d0024,
+            0x161050: 0xe59d1034,
+            0x161054: 0xe3a02001,
+            0x161058: 0xe5903000,
+            0x16105c: 0xe593303c,
+            0x161060: 0xe12fff33,
+            0x161064: 0xe59d0034,
+            0x161068: 0xebfeb941,
+            0x1328f8: 0xe59030cc,
+            0x1328fc: 0xe59f2068,
+            0x132900: 0xe3530000,
+            0x132904: 0xe92d4010,
+            0x132910: 0x08bd8010,
+            0x16e22c: 0xe596015c,
+            0x16e230: 0xebff11b0,
+            0x16e234: 0xe1a00006,
+        },
+        patches={
+            0x161060: (0xe12fff33, 0xe1a00000),
+            0x1328f8: (0xe59030cc, 0xe12fff1e),
+        },
+        count_func=0x1328f8,
+        count_caller=0x16e230,
+        expected_changed_offsets=tuple(list(range(0x328f8, 0x328fc)) + list(range(0x61060, 0x61063))),
+    ),
+    si=SiProfile(
+        sha256=EXPECTED_SI_SHA,
+        ld_relpath='si_wireless_graft.ld',
+        table_va=0x1d0000,
+        code_va=0x1d1000,
+        state_va=0x1d8000,
+        write_plt=0x114c04,
+        exit_plt=0x114f7c,
+        sites=(
+            (0x163528, 'p0916_si_main_hook', True),
+            (0x18c5e0, 'p0916_si_proc_start_hook', True),
+            (0x169a20, 'p0916_si_port_check_hook', False),
+            (0x18076c, 'p0916_si_prepare_hook', False),
+            (0x1802e0, 'p0916_si_cleanup_hook', False),
+            (0x1890d8, 'p0916_si_connect_same_hook', False),
+            (0x17ca28, 'p0916_si_insert_present_hook', True),
+            (0x16a158, 'p0916_si_remove_present_hook', False),
+            (0x18138c, 'p0916_si_disconnect_hook', True),
+            (0x183c74, 'p0916_si_connect_hook', True),
+            (0x165894, 'p0916_si_restart_has_flag_hook', True),
+        ),
+        required_plt={
+            0x114604: '_ZN4osal10ProcessTNG5startEv',
+            0x1146d0: 'usleep',
+            0x1146dc: 'memcpy',
+            0x114790: '_ZN4util14UnicodeString8D1Ev',
+            0x1148a4: 'malloc',
+            0x11491c: 'dlsym',
+            0x114a30: 'read',
+            0x114b98: '_ZN8servmngt4initEiPPKc',
+            0x114c04: 'write',
+            0x114c88: 'close',
+            0x114dfc: 'unlink',
+            0x114e2c: 'memset',
+            0x114f7c: 'exit',
+            0x115024: 'open64',
+            0x11503c: '_ZN4util14UnicodeString8C1EPKcNS_20UnicodeString_common8EncodingEjbPj',
+            0x115090: 'free',
+            0x115138: 'dlopen',
+        },
+        proven_words=SI_PROVEN_WORDS,
+    ),
+    bt=BtProfile(
+        sha256='7e9b8253a9f55a68c01f2562e6fe696d8ef76c2e3fb991cc2534ea2c3791c296',
+        ld_relpath='btstack_probe.ld',
+        table_va=0x510000,
+        code_va=0x511000,
+        state_va=0x520000,
+        start_site=0x11ec98,
+        start_resume=0x11ec9c,
+        stop_sites=(0x11de34, 0x125968),
+        stock_shutdown=0x27b180,
+        eir_site=0x12a6a0,
+        stock_plt={0x117948: 'open64', 0x117168: 'read', 0x117444: 'close'},
+        trace_write_plt=0x11739c,
+        discovery_unlink_plt=0x11763c,
+        auth_resp_plt={
+            0x116e14: 'usleep',
+            0x116fe8: 'malloc',
+            0x1179d8: 'free',
+            0x117390: 'pthread_create',
+            0x117bdc: 'pthread_join',
+        },
+        eir_words={},
+        proven_words={},
+        use_p0916_audit=True,
+    ),
+)
+
+
+K0730_052PROD_PROFILE = FirmwareProfile(
+    name='k0730_052prod',
+    c_macro='WCP_PROFILE_K0730_052PROD',
+    cm=CmProfile(
+        size=755110,
+        sha1='f981f14a4f6da84616c74cacc0bd7c8a759ad89a',
+        sha256='242503a380e775963ccdf1308fbd6bc20ddd096942e181a7de4e359f2c5d6741',
+        rx_file_size=0xb4a64,
+        proven_words={
+            0x162acc: 0xe59d0024,
+            0x162ad0: 0xe59d1034,
+            0x162ad4: 0xe3a02001,
+            0x162ad8: 0xe5903000,
+            0x162adc: 0xe593303c,
+            0x162ae0: 0xe12fff33,
+            0x162ae4: 0xe59d0034,
+            0x162ae8: 0xebfeb2c5,
+            0x133410: 0xe59030cc,
+            0x133414: 0xe59f2068,
+            0x133418: 0xe3530000,
+            0x13341c: 0xe92d4010,
+            0x133428: 0x08bd8010,
+            0x16ed80: 0xe596015c,
+            0x16ed84: 0xebff11a1,
+            0x16ed88: 0xe1a00006,
+        },
+        patches={
+            0x162ae0: (0xe12fff33, 0xe1a00000),
+            0x133410: (0xe59030cc, 0xe12fff1e),
+        },
+        count_func=0x133410,
+        count_caller=0x16ed84,
+        expected_changed_offsets=tuple(list(range(0x33410, 0x33414)) + list(range(0x62ae0, 0x62ae3))),
+    ),
+    si=SiProfile(
+        sha256='4c6a5beb6e0d6b82ab423166c7f4e5108c7cb41406cc36542d0eddb8f2a4f81b',
+        ld_relpath='profiles/si_wireless_graft_k0730_052prod.ld',
+        table_va=0x1d0000,
+        code_va=0x1d1000,
+        state_va=0x1d8000,
+        write_plt=0x11516c,
+        exit_plt=0x1154e4,
+        sites=(
+            (0x161030, 'p0916_si_main_hook', True),
+            (0x189fa8, 'p0916_si_proc_start_hook', True),
+            (0x1672d8, 'p0916_si_port_check_hook', False),
+            (0x17e55c, 'p0916_si_prepare_hook', False),
+            (0x17e134, 'p0916_si_cleanup_hook', False),
+            (0x185e2c, 'p0916_si_connect_same_hook', False),
+            (0x17aa64, 'p0916_si_insert_present_hook', True),
+            (0x167a10, 'p0916_si_remove_present_hook', False),
+            (0x17f034, 'p0916_si_disconnect_hook', True),
+            (0x18186c, 'p0916_si_connect_hook', True),
+            (0x162a30, 'p0916_si_restart_has_flag_hook', True),
+        ),
+        required_plt={
+            0x114b48: '_ZN4osal10ProcessTNG5startEv',
+            0x114c20: 'usleep',
+            0x114c2c: 'memcpy',
+            0x114ce0: '_ZN4util14UnicodeString8D1Ev',
+            0x114e00: 'malloc',
+            0x114e78: 'dlsym',
+            0x114f8c: 'read',
+            0x115100: '_ZN8servmngt4initEiPPKc',
+            0x11516c: 'write',
+            0x1151f0: 'close',
+            0x115358: 'unlink',
+            0x115388: 'memset',
+            0x1154e4: 'exit',
+            0x11558c: 'open64',
+            0x1155a4: '_ZN4util14UnicodeString8C1EPKcNS_20UnicodeString_common8EncodingEjbPj',
+            0x1155f8: 'free',
+            0x1156a0: 'dlopen',
+        },
+        proven_words={
+            0x161030: 0xebfed032,  # bl 0x115100 (_ZN8servmngt4initEiPPKc)
+            0x189fa8: 0xebfe2ae6,  # bl 0x114b48 (_ZN4osal10ProcessTNG5startEv)
+            0x1672d8: 0xe3510000,  # cmp r1, #0 (CarPlay port check)
+            0x17e55c: 0xea00002b,  # prepare CarPlay switch: b 0x17e610
+            0x17e588: 0xe1a00006,  # prepare non-OTG fast path: mov r0, r6
+            0x17e610: 0xe59f3230,  # prepare stock OTG path
+            0x17e134: 0xea00005a,  # cleanup CarPlay switch: b 0x17e2a4
+            0x17e2a4: 0xe59f3208,  # cleanup stock OTG path
+            0x17e358: 0xe1a00006,  # cleanup non-OTG fast path: mov r0, r6
+            0x17e35c: 0xe3a01001,  # mov r1, #1
+            0x17e360: 0xebfffcf6,  # bl checkRunningJob (0x17d740)
+            0x17aa64: 0xebffc99b,  # bl insertPresentDevice (0x16d0d8)
+            0x16d0d8: 0xe92d47f0,  # insertPresentDevice prologue
+            0x167a10: 0xe59021d0,  # removePresentDevice entry: ldr r2, [r0, #0x1d0]
+            0x167a14: 0xe92d41f0,  # removePresentDevice resume
+            0x17f034: 0xebff8edc,  # bl disconnectDevice (0x162bac)
+            0x162bac: 0xe92d4010,  # disconnectDevice prologue
+            0x18186c: 0xebff8ae8,  # bl connect (0x164414)
+            0x164414: 0xe92d41f0,  # connect prologue
+            0x185be8: 0xe92d47f0,  # CSIStateRunning::onJob_connect prologue
+            0x185e2c: 0xe5963060,  # onJob_connect same-device site: ldr r3, [r6, #0x60]
+            0x185e30: 0xe28d5010,  # onJob_connect resume
+            0x185d40: 0xe28ddc01,  # onJob_connect epilogue: add sp, sp, #0x100
+            0x162a28: 0xe92d4010,  # onEvent_restartRequest prologue
+            0x162a2c: 0xe3a03001,  # mov r3, #1
+            0x162a30: 0xe5c035e4,  # strb r3, [r0, #0x5e4]
+            0x162a34: 0xe1a04000,  # mov r4, r0
+            0x1631d8: 0xe92d4070,  # onEvent_deviceRemoved prologue
+            0x181e38: 0xe92d4ff0,  # updateDiscoveredDevices prologue
+            0x181994: 0xe92d4ff0,  # updateDeviceConnectionState prologue
+            0x140f10: 0xe92d4070,  # ActiveObject job enqueue prologue
+            0x13fd68: 0xe3a00000,  # ActiveObjectEvent vptr[3]
+        },
+    ),
+    bt=BtProfile(
+        sha256='9da02551325a3edfcd7f46ebb4547a5d7731e533ee1a6952cdec770432c4eae1',
+        ld_relpath='profiles/btstack_probe_k0730_052prod.ld',
+        table_va=0x510000,
+        code_va=0x511000,
+        state_va=0x520000,
+        start_site=0x11efac,
+        start_resume=0x11efb0,
+        stop_sites=(0x11e128, 0x12a260),
+        stock_shutdown=0x27f1f4,
+        eir_site=0x12c928,
+        stock_plt={0x117abc: 'open64', 0x1172c4: 'read', 0x117594: 'close'},
+        trace_write_plt=0x1174ec,
+        discovery_unlink_plt=0x1177b0,
+        auth_resp_plt={
+            0x116f70: 'usleep',
+            0x117144: 'malloc',
+            0x117b4c: 'free',
+            0x1174e0: 'pthread_create',
+            0x117d50: 'pthread_join',
+        },
+        eir_words={
+            0x12c910: 0xe2867fc7,  # add r7, r6, #0x31c
+            0x12c914: 0xe3a010f0,  # mov r1, #240
+            0x12c918: 0xe1a00007,  # mov r0, r7
+            0x12c91c: 0xeb02d482,  # bl build_eir
+            0x12c920: 0xe1a01007,  # mov r1, r7
+            0x12c924: 0xe1a02000,  # mov r2, r0
+            0x12c928: 0xe5c6040c,  # strb r0, [r6, #0x40c]
+            0x12c92c: 0xe3a00000,  # mov r0, #0
+            0x12c930: 0xeb02d0a8,  # bl set_eir
+            0x1df040: 0xe92d4010,  # EIR_Refresh
+        },
+        proven_words={
+            0x27c054: 0xe92d4070,  # RF_Register
+            0x27bff0: 0xe92d4070,  # RF_Deregister
+            0x27b978: 0xe92d4070,  # RF_Accept
+            0x20adbc: 0xe92d41f0,  # SDP_AddRecord
+            0x20ad3c: 0xe92d4070,  # SDP_RemoveRecord
+            0x27b6b0: 0xe92d4070,  # RF_MaxPayload
+            0x27b798: 0xe92d4070,  # RF_Credit
+            0x27b834: 0xe92d41f0,  # RF_Send
+            0x27ba34: 0xe92d4070,  # RF_Disconnect
+            0x27bb00: 0xe92d47f0,  # RF_OpenClientChannel
+            0x247bc4: 0xe92d47f0,  # CMGR_RegisterHandler
+            0x247898: 0xe92d4070,  # CMGR_DeregisterHandler
+            0x247b7c: 0xe3510000,  # CMGR_CreateDataLink
+            0x2477b0: 0xe92d4070,  # CMGR_RemoveDataLink
+            0x246cc0: 0xe92d4010,  # CMGR_GetRemoteDevice
+            0x1e0dc4: 0xe92d47f0,  # ME_ForceDisconnectLinkWithReason
+            0x1de48c: 0xe92d45f0,  # ME_FindDevice
+            0x1d4798: 0xe92d4070,  # SDP_Query
+            0x1df040: 0xe92d4010,  # EIR_Refresh
+            0x1df240: 0xe92d4070,  # ME_ReadLocalBdAddr
+            0x1e8344: 0xe92d4ff0,  # EVM_Process
+            0x1e8754: 0xe92d4070,  # EVM_CancelTimer
+            0x1e886c: 0xe92d41f0,  # EVM_ScheduleTask
+            0x1e8a88: 0xe92d41f0,  # EVM_StartTimer
+            0x27e55c: 0xe92d4010,  # OS_LockStack
+            0x27e4d0: 0xe92d4010,  # OS_UnlockStack
+        },
+        use_p0916_audit=False,
+    ),
+)
+
+
+_PROFILES: dict[str, FirmwareProfile] = {
+    'p0916': P0916_PROFILE,
+    'k0730_052prod': K0730_052PROD_PROFILE,
+}
+
+
+def resolve_profile(name: str = 'p0916') -> FirmwareProfile:
+    if name in RESERVED_PROFILES:
+        raise ValueError(
+            f"profile '{name}' is reserved; build profile is not yet enabled"
+        )
+    if name not in _PROFILES:
+        raise ValueError(f"unknown profile '{name}' (supported: {', '.join(SUPPORTED_PROFILES)})")
+    return _PROFILES[name]

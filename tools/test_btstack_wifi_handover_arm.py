@@ -79,7 +79,7 @@ def make_wifi_blob(ssid, password, channel=11, sec=2, *, crlf=False):
 
 
 def setup_authenticated(candidate, fake_cert, challenge, expected_sig, *, rfcomm_mtu=48,
-                        signer_bytes=None, on_usleep=None, wifi_blob=None, check_ident=False):
+                        signer_bytes=None, on_usleep=None, wifi_blob=None, check_ident=False, profile=None):
     f = BtstackAuthFixture(
         candidate,
         fake_cert,
@@ -87,6 +87,7 @@ def setup_authenticated(candidate, fake_cert, challenge, expected_sig, *, rfcomm
         signer_bytes=signer_bytes,
         expected_sig=expected_sig,
         on_usleep=on_usleep,
+        profile=profile,
     )
     if wifi_blob is not None:
         f.files[WIFI_CFG_PATH] = bytearray(wifi_blob)

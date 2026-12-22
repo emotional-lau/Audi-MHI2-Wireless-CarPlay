@@ -20,7 +20,9 @@ from test_btstack_auth_resp_arm import (
     csm_msg,
     finish_and_check_cleanup,
     make_frame,
+    set_active_bt_profile,
 )
+from wcp_profiles import ALL_PROFILES, resolve_profile
 from test_btstack_wifi_handover_arm import (
     WIFI_CFG_PATH,
     assert_no_wifi_secrets,
@@ -182,7 +184,15 @@ def assert_no_wcp_secrets(fixture, ssid, password, dev_id, pairing_id, *, check_
             assert secret.encode('ascii') not in heap_bytes, f'{secret} remained in heap'
 
 
-def verify_all(candidate, signer_bytes=None):
+def verify_all(candidate, signer_bytes=None, profile='p0916'):
+    prev_profile = set_active_bt_profile(profile)
+    try:
+        _verify_all_impl(candidate, signer_bytes=signer_bytes, profile=profile)
+    finally:
+        set_active_bt_profile(prev_profile)
+
+
+def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     fake_cert = bytes((i * 7 + 3) & 0xff for i in range(908))
     challenge = bytes(range(10, 30))
     expected_sig = bytes((255 - (i * 3)) & 0xff for i in range(128))
@@ -454,7 +464,7 @@ def verify_all(candidate, signer_bytes=None):
     assert 'P0916_IAP2_CARPLAY_START_PEER_ACK\n' in f.logs()
     assert CARPLAY_START_ACKED_PATH in f.files
     assert AUTH_PEER_MAC_PATH in f.files
-    # Stage 6B-2: RFCOMM disconnect after Wi-Fi handover MUST retain auth_peer.bin & si_wcp.trigger
+    # RFCOMM disconnect after Wi-Fi handover MUST retain auth_peer.bin & si_wcp.trigger
     # for _carplay-ctrl._tcp reconnect until p0916_before_bt_stopped().
     f.send_rf_event(4)
     assert AUTH_PEER_MAC_PATH in f.files
@@ -561,7 +571,7 @@ def verify_all(candidate, signer_bytes=None):
     assert CARPLAY_START_ACKED_PATH not in f.files
     assert AUTH_PEER_MAC_PATH not in f.files
 
-    # 8. Stage 6B-2 (si_wcp.log present): 0x4300 arrives before dio_manager writes wcp_server.ready ->
+    # 8. (si_wcp.log present): 0x4300 arrives before dio_manager writes wcp_server.ready ->
     #    must touch si_wcp.trigger, log CARPLAY_WAIT_SERVER, bare-ACK 0x4300, and arm 1s timer WITHOUT
     #    sending 0x4301 early; then once wcp_server.ready appears, timer sends full 0x4301 (trigger=1)!
     si_wcp_log = '/ramdisk/p0916-btstack-trial/si_wcp.log'
@@ -1092,7 +1102,7 @@ def verify_all(candidate, signer_bytes=None):
     assert len(f.sdp_queries) == 1
     f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
     assert len(f.rf_client_opens) == 1 and f.client_bound
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.disconnect_calls >= 1
     f.assert_rf_txqueue_intact(f.client_channel)
     f.simulate_stock_rf_teardown()
@@ -1109,7 +1119,7 @@ def verify_all(candidate, signer_bytes=None):
     for _ in range(3):
         f.fire_timer(ms=2000)
     assert len(f.sdp_queries) == 1
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs  # cli_retiring held while SDK_OWN_SDP_TOK is active
     f.send_sdp_event(0x48)
     f.simulate_stock_rf_teardown()
@@ -1120,7 +1130,7 @@ def verify_all(candidate, signer_bytes=None):
         candidate, fake_cert, challenge, expected_sig, mock_responder(), wifi5_blob, sdp_ch=9,
     )
     complete_iap2_handshake(f, fake_cert, challenge, client=True)
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.disconnect_calls >= 1
     f.assert_rf_txqueue_intact(f.client_channel)
     f.simulate_stock_rf_teardown()
@@ -1135,7 +1145,7 @@ def verify_all(candidate, signer_bytes=None):
     )
     f.handshake_until_cert(fake_cert, defer_last_cert_tx_done=True)
     _chan, _pkt, data_ptr, length = f.inflight_tx[-1]
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     f.assert_ptr_live(data_ptr, length)
     f.simulate_stock_rf_teardown()
@@ -1154,7 +1164,7 @@ def verify_all(candidate, signer_bytes=None):
     f.run_scheduled_evm()
     assert len(f.inflight_tx) >= 1
     _chan, _pkt, data_ptr, length = f.inflight_tx[-1]
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     f.assert_ptr_live(data_ptr, length)
     f.simulate_stock_rf_teardown()
@@ -1175,7 +1185,7 @@ def verify_all(candidate, signer_bytes=None):
     assert len(f.inflight_tx) >= 1
     _chan, _pkt, data_ptr, length = f.inflight_tx[-1]
     orig_wifi_bytes = bytes(f.arm.mem_read(data_ptr, length))
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     assert bytes(f.arm.mem_read(data_ptr, length)) == orig_wifi_bytes
     f.simulate_stock_rf_teardown()
@@ -1198,7 +1208,7 @@ def verify_all(candidate, signer_bytes=None):
     assert len(f.inflight_tx) >= 1
     _chan, _pkt, data_ptr, length = f.inflight_tx[-1]
     orig_start_bytes = bytes(f.arm.mem_read(data_ptr, length))
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     assert bytes(f.arm.mem_read(data_ptr, length)) == orig_start_bytes
     f.simulate_stock_rf_teardown()
@@ -1245,7 +1255,7 @@ def verify_all(candidate, signer_bytes=None):
         f.fire_timer(ms=2000)
     f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
     assert f.client_bound
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     f.simulate_stock_rf_teardown(deliver_closed=False)
     f.assert_rf_txqueue_intact(f.client_channel)
     assert not f.allocs, f'leaked allocs with missing CLOSED: {f.allocs}'
@@ -1271,7 +1281,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rx_bytes(make_frame(0x40, 0x41, 0x2b, 0x02, csm_msg(0x1d00)))
     f.rf_send_rc = 2
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_IDENT_DATA stuck after immediate RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1288,7 +1298,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rx_bytes(make_frame(0x40, 0x46, 0x2e, 0x02, wifi_req_msg))
     f.rf_send_rc = 2
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_AUTH_WIFI stuck after immediate RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1308,7 +1318,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rx_bytes(make_frame(0x40, 0x47, 0x2f, 0x02, carplay_avail_msg(True)))
     f.rf_send_rc = 2
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_AUTH_START stuck after immediate RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1339,7 +1349,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rf_send_rc = 2
     assert 'P0916_IAP2_AUTH_CERT_QUEUE_FAIL' in f.logs()
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_IDENT_DATA stuck after cert RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1354,7 +1364,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rf_send_rc = 2
     assert 'P0916_IAP2_AUTH_ACK_SEND_FAIL' in f.logs()
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_AUTH_ACK stuck after immediate RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1372,7 +1382,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rf_send_rc = 2
     assert 'P0916_IAP2_AUTH_RESP_QUEUE_FAIL' in f.logs()
     assert not f.inflight_tx
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert not f.allocs, f'SDK_OWN_AUTH_RESP stuck after immediate RF_Send fail: {f.allocs}'
     f.simulate_stock_rf_teardown()
 
@@ -1411,7 +1421,7 @@ def verify_all(candidate, signer_bytes=None):
     f.run_scheduled_evm()
     assert len(f.inflight_tx) == 2
     assert len({pkt for _c, pkt, _d, _l in f.inflight_tx}) == 2
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     f.simulate_stock_rf_teardown(out_of_order=True, duplicate=True, post_callback_read=True)
     assert not f.allocs, f'leaked allocs after multi-packet ooo/dup teardown: {f.allocs}'
@@ -1424,7 +1434,7 @@ def verify_all(candidate, signer_bytes=None):
     complete_iap2_handshake(f, fake_cert, challenge, client=True)
     assert not (HEAP_BASE <= f.client_channel < f.heap)
     assert not (HEAP_BASE <= f.last_cmgr_handler < f.heap)
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     f.simulate_stock_rf_teardown(post_callback_read=True)
     f.send_late_cmgr_event(3, 0)
     f.send_late_cmgr_event(5, 0)
@@ -1443,7 +1453,7 @@ def verify_all(candidate, signer_bytes=None):
     f.run_worker_to_completion()
     assert len(f.scheduled_tasks) == 1
     task_ptr = f.scheduled_tasks[0][1]
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     assert f.allocs
     f.assert_ptr_live(task_ptr, 0x18)
     f.run_scheduled_evm()
@@ -1471,7 +1481,7 @@ def verify_all(candidate, signer_bytes=None):
     f.rx_bytes(make_frame(0x40, 0x46, 0x2e, 0x02, wifi_req_msg), client=True)
     f.drain_tx(client=True)
     f.consume_tx_frame()
-    f.stop(STOP_SITES[1])
+    f.stop(f.stop_sites[1])
     # Attempting restart BEFORE stock RF teardown must log RESTART_BUSY and stay disarmed.
     f.start()
     assert 'P0916_BTSTACK_RESTART_BUSY' in f.logs()
@@ -1506,7 +1516,7 @@ def verify_all(candidate, signer_bytes=None):
         f.rx_bytes(make_frame(0x40, 0x46, 0x2e, 0x02, wifi_req_msg), client=True)
         f.drain_tx(client=True)
         f.consume_tx_frame()
-        f.stop(STOP_SITES[1])
+        f.stop(f.stop_sites[1])
         f.simulate_stock_rf_teardown()
         assert not f.allocs, f'round {round_idx} leaked allocs: {f.allocs}'
         assert not f.client_bound and not f.records and f.listener is None
@@ -1576,12 +1586,13 @@ def verify_all(candidate, signer_bytes=None):
     finish_and_check_cleanup(f)
 
     mode_label = 'coupled mfi_signer + btstack' if signer_bytes is not None else 'btstack (mocked IPC)'
-    print(f'PASS: All 31 CarPlayStartSession ARM Unicorn scenarios passed ({mode_label}).')
+    print(f'PASS: [{profile}] All 31 CarPlayStartSession ARM Unicorn scenarios passed ({mode_label}).')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--signer', type=Path, help='optional mfi_signer for coupled end-to-end IPC check')
     args = parser.parse_args()
-    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None)
+    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None, profile=args.profile)

@@ -11,11 +11,13 @@ Usage:
     py -3.12 tools/test_wcp_media_crypto.py
 """
 
+import argparse
 import ctypes
 import hashlib
 import hmac
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -25,6 +27,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wcp_hook_so import CFLAGS, HOOK_PATH, ZIG_DEFAULT, build_hook_so, verify_qnx65_so
 from p0916_arm_calls import Exec
 from test_wcp_crypto_and_pairing import find_emulator, py_aead_open, py_aead_seal
+from wcp_profiles import ALL_PROFILES, resolve_profile
+
+HOOK_ABI_ADDRS: dict[str, dict[str, int]] = {
+    'p0916': {
+        'iface_ret': 0x15d9bc,
+        'si_sharedptr_ret': 0x1669a8,
+        'mgr_size': 0x580,
+        'dims_off': 0x268,
+    },
+    'k0730_052prod': {
+        'iface_ret': 0x158cc8,
+        'si_sharedptr_ret': 0x162988,
+        'mgr_size': 0x360,
+        'dims_off': 0x2c0,
+    },
+}
+
+
+def verify_airplay_fingerprints(native: Path, stock_airplay: Path, profile: str) -> None:
+    header = native / ('p0916_stock210_fp.h' if profile == 'p0916' else f'profiles/wcp_profile_{profile}.h')
+    text = header.read_text(encoding='utf-8')
+    entries = re.findall(r'\{\s*(0x[0-9a-fA-F]+)u\s*,\s*\{([^}]+)\}\s*\}', text)
+    assert len(entries) == 23, f'expected 23 fingerprints in {header.name}, got {len(entries)}'
+    raw = stock_airplay.read_bytes()
+    for idx, (rva_s, bytes_s) in enumerate(entries):
+        rva = int(rva_s, 16)
+        want = bytes(int(tok.strip().rstrip('uU'), 16) for tok in bytes_s.split(','))
+        assert len(want) == 16
+        got = raw[rva:rva + 16]
+        assert got == want, f'[{profile}] fp[{idx}] @ {rva:#x} mismatch: got {got.hex()} != {want.hex()}'
+    print(f'PASS: [{profile}] 23/23 libairplay.so fingerprints matched {stock_airplay.name} at exact RVAs.')
 
 
 def hkdf_sha512(ikm: bytes, salt: bytes, info: bytes, length: int = 32) -> bytes:
@@ -213,7 +246,7 @@ EXPORT int test_alt_transform_roundtrip(const uint8_t chacha_key[32], uint64_t *
 """
 
 
-def run_media_tests():
+def run_media_tests(profile: str = 'p0916', stock_airplay: Path | None = None):
     repo = Path(__file__).resolve().parents[1]
     native = repo / 'native'
 
@@ -435,15 +468,19 @@ def run_media_tests():
         assert alt_nonce_bad.value == 0
 
     # 6. Build and ELF-verify libp0916_wcp_hook.so
-    so_out = HOOK_PATH
-    build_hook_so(so_out, ZIG_DEFAULT)
+    resolve_profile(profile)
+    so_out = HOOK_PATH if profile == 'p0916' else (Path(__file__).resolve().parent.parent / 'local' / profile / 'libp0916_wcp_hook.so')
+    build_hook_so(so_out, ZIG_DEFAULT, profile=profile)
     verify_qnx65_so(so_out)
-    run_hook_abi_arm_tests(native, ZIG_DEFAULT)
-    run_hook_state_tests(native, ZIG_DEFAULT)
-    print('PASS: All Stage 6B-1 Media Crypto, CarPlay Control Client, Hook State & ABI tests passed.')
+    if stock_airplay is not None:
+        verify_airplay_fingerprints(native, stock_airplay, profile)
+    run_hook_abi_arm_tests(native, ZIG_DEFAULT, profile=profile)
+    run_hook_state_tests(native, ZIG_DEFAULT, profile=profile)
+    print(f'PASS: All Stage 6B-1 [{profile}] Media Crypto, CarPlay Control Client, Hook State & ABI tests passed.')
 
 
 ARM_ABI_MOCK_C = r"""
+#include "profiles/wcp_profile.h"
 #include "qnx65_abi.h"
 #include "wcp_audio_relay.h"
 #include "wcp_altscreen_relay.h"
@@ -700,12 +737,23 @@ int arm_hook_abi_selftest(void) {
         strcmp(g_cf_str, "carplay0") != 0 || g_cf_len != 8)
         return -4;
 
-    /* Write actual CFObjectSetPropertyCString address into both stub literal slots */
-    *(volatile uint32_t *)(uintptr_t)0x15d9c8u = (uint32_t)(uintptr_t)CFObjectSetPropertyCString;
-    *(volatile uint32_t *)(uintptr_t)0x15da24u = (uint32_t)(uintptr_t)CFObjectSetPropertyCString;
+    /* Verify profile-specific DIO struct layout macros */
+#if defined(WCP_PROFILE_K0730_052PROD)
+    if (WCP_DIO_MGR_SIZE != 0x360u || WCP_DIO_DIMS_OFFSET != 0x2c0u ||
+        WCP_DIO_IFACE_RET != 0x158cc8u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x162988u)
+        return -20;
+#else
+    if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||
+        WCP_DIO_IFACE_RET != 0x15d9bcu || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1669a8u)
+        return -20;
+#endif
 
-    /* Caller with LR == 0x15d9bc ("interfaceName") overrides "carplay0" -> "uap0", len=-1, other args intact */
-    cf_trampoline_fn tramp = (cf_trampoline_fn)(uintptr_t)0x15d9acu;
+    /* Write actual CFObjectSetPropertyCString address into both stub literal slots */
+    *(volatile uint32_t *)(uintptr_t)(WCP_DIO_IFACE_RET + 0x0cu) = (uint32_t)(uintptr_t)CFObjectSetPropertyCString;
+    *(volatile uint32_t *)(uintptr_t)(WCP_DIO_IFACE_RET + 0x68u) = (uint32_t)(uintptr_t)CFObjectSetPropertyCString;
+
+    /* Caller with LR == WCP_DIO_IFACE_RET ("interfaceName") overrides "carplay0" -> "uap0", len=-1, other args intact */
+    cf_trampoline_fn tramp = (cf_trampoline_fn)(uintptr_t)(WCP_DIO_IFACE_RET - 0x10u);
     if (tramp((void *)0xaaaa, (void *)0xbbbb, (void *)0xcccc, 0xddddu,
               (const void *)0xeeee, (const void *)0xffff, "carplay0", 8) != 77)
         return -5;
@@ -714,8 +762,8 @@ int arm_hook_abi_selftest(void) {
         strcmp(g_cf_str, "uap0") != 0 || g_cf_len != -1)
         return -6;
 
-    /* Regression: caller with LR == 0x15da18 ("model") must NOT be rewritten */
-    cf_trampoline_fn tramp_model = (cf_trampoline_fn)(uintptr_t)0x15da08u;
+    /* Regression: caller with non-matching LR ("model") must NOT be rewritten */
+    cf_trampoline_fn tramp_model = (cf_trampoline_fn)(uintptr_t)(WCP_DIO_IFACE_RET + 0x4cu);
     if (tramp_model((void *)0xa1, (void *)0xb2, (void *)0xc3, 0xd4u,
                     (const void *)0xe5, (const void *)0xf6, "carplay0", 8) != 77)
         return -9;
@@ -733,14 +781,16 @@ int arm_hook_abi_selftest(void) {
         g_td_reason != 7u || g_td_done != (void *)0x4040 || g_once_calls != 1)
         return -8;
 
-    /* Stage 6B-2: _ZN4util20SharedPtrDefaultBaseaSERKS0_ gating at LR == 0x1669a8 */
-    *(volatile uint32_t *)(uintptr_t)0x1669b4u = (uint32_t)(uintptr_t)_ZN4util20SharedPtrDefaultBaseaSERKS0_;
-    *(volatile uint32_t *)(uintptr_t)0x1669d4u = (uint32_t)(uintptr_t)_ZN4util20SharedPtrDefaultBaseaSERKS0_;
+    /* _ZN4util20SharedPtrDefaultBaseaSERKS0_ gating at LR == WCP_DIO_SI_INIT_SHAREDPTR_RET */
+    *(volatile uint32_t *)(uintptr_t)(WCP_DIO_SI_INIT_SHAREDPTR_RET + 0x0cu) =
+        (uint32_t)(uintptr_t)_ZN4util20SharedPtrDefaultBaseaSERKS0_;
+    *(volatile uint32_t *)(uintptr_t)(WCP_DIO_SI_INIT_SHAREDPTR_RET + 0x2cu) =
+        (uint32_t)(uintptr_t)_ZN4util20SharedPtrDefaultBaseaSERKS0_;
     struct { uint32_t pad[3]; uint32_t bridge_type; } dev_info = {{0u, 0u, 0u}, 1u};
     void *dst_sp[2] = {NULL, NULL};
     void *src_sp[2] = {(void *)0x1234, &dev_info};
-    sp_trampoline_fn sp_match = (sp_trampoline_fn)(uintptr_t)0x166998u;
-    sp_trampoline_fn sp_other = (sp_trampoline_fn)(uintptr_t)0x1669b8u;
+    sp_trampoline_fn sp_match = (sp_trampoline_fn)(uintptr_t)(WCP_DIO_SI_INIT_SHAREDPTR_RET - 0x10u);
+    sp_trampoline_fn sp_other = (sp_trampoline_fn)(uintptr_t)(WCP_DIO_SI_INIT_SHAREDPTR_RET + 0x10u);
 
     /* (a) P0916_WCP_SI_MANAGED unset: bridgeType stays 1 even at 0x1669a8 */
     g_si_managed_env = NULL;
@@ -775,7 +825,9 @@ int arm_hook_abi_selftest(void) {
 """
 
 
-def run_hook_abi_arm_tests(native: Path, zig: str):
+def run_hook_abi_arm_tests(native: Path, zig: str, profile: str = 'p0916'):
+    prof = resolve_profile(profile)
+    abi = HOOK_ABI_ADDRS[profile]
     emu_dir = find_emulator()
     if emu_dir is not None and emu_dir.is_dir():
         sys.path.insert(0, str(emu_dir))
@@ -797,6 +849,7 @@ def run_hook_abi_arm_tests(native: Path, zig: str):
         elf = td_path / 'arm_abi_test.elf'
         subprocess.run([
             zig, 'cc', *(f for f in CFLAGS if f != '-fPIC'), '-nostdlib', '-fno-pic',
+            f'-D{prof.c_macro}',
             '-I', str(native), f'-Wl,-T,{ld}', '-Wl,-e,arm_hook_abi_selftest', '-Wl,--no-undefined',
             str(native / 'wcp_crypto.c'), str(native / 'wcp_pairing.c'),
             str(native / 'wcp_ctrl_client.c'), str(native / 'wcp_stock210_hook.c'),
@@ -807,7 +860,7 @@ def run_hook_abi_arm_tests(native: Path, zig: str):
         e_entry, e_phoff = struct.unpack_from('<II', ex.data, 24)
         e_phentsize, e_phnum = struct.unpack_from('<HH', ex.data, 42)
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        uc.mem_map(0x150000, 0x20000)   # P0916_DIO_IFACE_RET trampoline & lr slot
+        uc.mem_map(0x150000, 0x20000)   # WCP_DIO_IFACE_RET / SHAREDPTR_RET trampolines & lr slots
         uc.mem_map(0x200000, 0x100000)  # test ELF
         uc.mem_map(0x400000, 0x100000)  # stack
         for i in range(e_phnum):
@@ -831,14 +884,16 @@ def run_hook_abi_arm_tests(native: Path, zig: str):
                 0x00000000,
             )
 
-        # Stub at 0x15d9ac -> LR == 0x15d9bc == P0916_DIO_IFACE_RET ("interfaceName")
-        uc.mem_write(0x15d9ac, lr_stub(0x0015e000))
-        # Stub at 0x15da08 -> LR == 0x15da18 ("model" call, must NOT be rewritten)
-        uc.mem_write(0x15da08, lr_stub(0x0015e004))
-        # Stub at 0x166998 -> LR == 0x1669a8 == P0916_DIO_SI_INIT_SHAREDPTR_RET
-        uc.mem_write(0x166998, lr_stub(0x0015e008))
-        # Stub at 0x1669b8 -> LR == 0x1669c8 (non-matching return address)
-        uc.mem_write(0x1669b8, lr_stub(0x0015e00c))
+        iface_ret = abi['iface_ret']
+        si_ret = abi['si_sharedptr_ret']
+        # Stub at iface_ret - 0x10 -> LR == WCP_DIO_IFACE_RET ("interfaceName")
+        uc.mem_write(iface_ret - 0x10, lr_stub(0x0015e000))
+        # Stub at iface_ret + 0x4c -> non-matching LR ("model" call, must NOT be rewritten)
+        uc.mem_write(iface_ret + 0x4c, lr_stub(0x0015e004))
+        # Stub at si_ret - 0x10 -> LR == WCP_DIO_SI_INIT_SHAREDPTR_RET
+        uc.mem_write(si_ret - 0x10, lr_stub(0x0015e008))
+        # Stub at si_ret + 0x10 -> non-matching LR
+        uc.mem_write(si_ret + 0x10, lr_stub(0x0015e00c))
 
         sctlr = uc.reg_read(UC_ARM_REG_CP_REG, (15, 0, 0, 1, 0, 0, 0))
         uc.reg_write(UC_ARM_REG_CP_REG, (15, 0, 0, 1, 0, 0, 0, sctlr | 2))
@@ -849,8 +904,8 @@ def run_hook_abi_arm_tests(native: Path, zig: str):
         rc = uc.reg_read(UC_ARM_REG_R0)
         if rc & 0x80000000:
             rc -= 0x100000000
-        assert rc == 0, f'ARM32 hook ABI selftest failed with rc={rc}'
-    print('PASS: ARM32 Unicorn QNX pthread_once_t, 8-arg CFObjectSetPropertyCString, and 4-arg TearDown ABI passed.')
+        assert rc == 0, f'ARM32 hook ABI selftest [{profile}] failed with rc={rc}'
+    print(f'PASS: [{profile}] ARM32 Unicorn QNX pthread_once_t, 8-arg CFObjectSetPropertyCString, and 4-arg TearDown ABI passed.')
 
 
 STATE_SHIMS_C = r"""
@@ -3117,7 +3172,8 @@ int main(void) {
 """
 
 
-def run_hook_state_tests(native: Path, zig: str):
+def run_hook_state_tests(native: Path, zig: str, profile: str = 'p0916'):
+    prof = resolve_profile(profile)
     qstub_names = [
         'malloc', 'calloc', 'realloc', 'free',
         'fopen', 'fread', 'fwrite', 'fflush', 'fclose', 'rename', 'unlink', 'mkdir', 'chmod',
@@ -3127,7 +3183,7 @@ def run_hook_state_tests(native: Path, zig: str):
         'pthread_mutex_lock', 'pthread_mutex_unlock', 'pthread_once', 'pthread_create', 'pthread_detach',
         'snprintf', 'vsnprintf',
     ]
-    defs = [f'-D{name}=qstub_{name}' for name in qstub_names]
+    defs = [f'-D{prof.c_macro}', *(f'-D{name}=qstub_{name}' for name in qstub_names)]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td_path = Path(td)
         shims_c = td_path / 'state_shims.c'
@@ -3155,9 +3211,13 @@ def run_hook_state_tests(native: Path, zig: str):
         exe = td_path / ('hook_state_test.exe' if os.name == 'nt' else 'hook_state_test')
         subprocess.run([zig, 'cc', *objs, '-o', str(exe)], check=True)
         res = subprocess.run([str(exe)])
-        assert res.returncode == 0, f'Hook state regression tests failed with rc={res.returncode}'
-    print('PASS: Hook SocketWriteData UpdateIOVec commit, encrypted writev & partial TearDown tests passed.')
+        assert res.returncode == 0, f'Hook state regression tests [{profile}] failed with rc={res.returncode}'
+    print(f'PASS: [{profile}] Hook SocketWriteData UpdateIOVec commit, encrypted writev & partial TearDown tests passed.')
 
 
 if __name__ == '__main__':
-    run_media_tests()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
+    parser.add_argument('--stock-airplay', type=Path, help='optional stock libairplay.so to verify 23/23 fingerprints')
+    args = parser.parse_args()
+    run_media_tests(profile=args.profile, stock_airplay=args.stock_airplay)

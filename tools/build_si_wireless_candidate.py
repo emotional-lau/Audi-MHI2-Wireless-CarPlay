@@ -14,6 +14,7 @@ from build_wcp_hook_so import ZIG_DEFAULT
 from p0916_arm_calls import Exec
 from p0916_arm_view import load_view
 from p0916_dio_si_audit import EXPECTED_SI_SHA, SI_PROVEN_WORDS
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 PAGE = 0x1000
 SI_TABLE_VA = 0x1d0000
@@ -58,13 +59,15 @@ REQUIRED_SI_PLT = {
 }
 
 
-def compile_si_payload(zig: str, destination: Path) -> Path:
+def compile_si_payload(zig: str, destination: Path, *, profile: str = 'p0916') -> Path:
+    prof = resolve_profile(profile)
     src = Path(__file__).resolve().parent.parent / 'native'
     subprocess.run([
         zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
         '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
         '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
-        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-Wl,-T,{src / "si_wireless_graft.ld"}',
+        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-D{prof.c_macro}=1',
+        f'-Wl,-T,{src / prof.si.ld_relpath}',
         '-Wl,-e,p0916_si_main_hook', '-Wl,--no-undefined',
         str(src / 'si_wireless_graft.c'), str(src / 'si_wireless_hooks.S'),
         '-o', str(destination),
@@ -72,22 +75,24 @@ def compile_si_payload(zig: str, destination: Path) -> Path:
     return destination
 
 
-def verify_stock_si(stock_si: Path):
+def verify_stock_si(stock_si: Path, *, profile: str = 'p0916'):
+    si = resolve_profile(profile).si
     view = load_view(stock_si)
     image = view['e']
-    if sha256(image.data).hexdigest() != EXPECTED_SI_SHA:
-        raise ValueError('unexpected stock smartphone_integrator SHA-256')
-    for addr, expected in SI_PROVEN_WORDS.items():
+    if sha256(image.data).hexdigest() != si.sha256:
+        raise ValueError(f'unexpected stock {profile} smartphone_integrator SHA-256')
+    for addr, expected in si.proven_words.items():
         actual = image.word(addr)
         if actual != expected:
             raise ValueError(f'smartphone_integrator {addr:#x}: actual {actual:#x} != expected {expected:#x}')
-    if {addr: view['slots'].get(addr) for addr in REQUIRED_SI_PLT} != REQUIRED_SI_PLT:
-        raise ValueError('stock smartphone_integrator PLT slots changed')
+    if {addr: view['slots'].get(addr) for addr in si.required_plt} != si.required_plt:
+        raise ValueError(f'stock {profile} smartphone_integrator PLT slots changed')
     return view
 
 
-def build_si_candidate(stock_si: Path, payload_path: Path) -> bytearray:
-    view = verify_stock_si(stock_si)
+def build_si_candidate(stock_si: Path, payload_path: Path, *, profile: str = 'p0916') -> bytearray:
+    si = resolve_profile(profile).si
+    view = verify_stock_si(stock_si, profile=profile)
     image = view['e']
 
     payload = Exec(payload_path)
@@ -99,56 +104,44 @@ def build_si_candidate(stock_si: Path, payload_path: Path) -> bytearray:
     symbols = {
         name: value for name, value, _size, _info, sec in payload.symbol_table(payload.sections['.symtab']) if sec
     }
-    updates = (
-        (SI_MAIN_SITE, symbols['p0916_si_main_hook'], True),
-        (SI_PROC_START_SITE, symbols['p0916_si_proc_start_hook'], True),
-        (SI_PORT_SITE, symbols['p0916_si_port_check_hook'], False),
-        (SI_PREPARE_SITE, symbols['p0916_si_prepare_hook'], False),
-        (SI_CLEANUP_SITE, symbols['p0916_si_cleanup_hook'], False),
-        (SI_CONNECT_SAME_SITE, symbols['p0916_si_connect_same_hook'], False),
-        (SI_INSERT_PRESENT_SITE, symbols['p0916_si_insert_present_hook'], True),
-        (SI_REMOVE_PRESENT_SITE, symbols['p0916_si_remove_present_hook'], False),
-        (SI_DISCONNECT_SITE, symbols['p0916_si_disconnect_hook'], True),
-        (SI_CONNECT_SITE, symbols['p0916_si_connect_hook'], True),
-        (SI_RESTART_HAS_FLAG_SITE, symbols['p0916_si_restart_has_flag_hook'], True),
-    )
+    updates = tuple((site, symbols[sym], link) for site, sym, link in si.sites)
 
     payload_segments = read_segments(payload.data)
     if len(payload_segments) != 2:
         raise ValueError('expected separate SI executable and state segments')
     code, state = payload_segments
     if (code.kind, code.address, code.flags, state.kind, state.address, state.flags) != (
-        1, SI_CODE_VA, 5, 1, SI_STATE_VA, 6
+        1, si.code_va, 5, 1, si.state_va, 6
     ):
         raise ValueError(f'unexpected linked SI probe segments: {payload_segments}')
     if (
         payload.entry != symbols['p0916_si_main_hook']
-        or any(target % 4 or not SI_CODE_VA <= target < SI_CODE_VA + code.file_size for _, target, _ in updates)
+        or any(target % 4 or not si.code_va <= target < si.code_va + code.file_size for _, target, _ in updates)
         or code.memory_size != code.file_size
-        or SI_CODE_VA + code.memory_size > SI_STATE_VA
+        or si.code_va + code.memory_size > si.state_va
         or not 0 < state.file_size <= state.memory_size <= PAGE
     ):
         raise ValueError('invalid linked SI hook addresses or state size')
 
-    code_data = payload.at(SI_CODE_VA, code.file_size)
-    state_data = payload.at(SI_STATE_VA, state.file_size)
+    code_data = payload.at(si.code_va, code.file_size)
+    state_data = payload.at(si.state_va, state.file_size)
     if len(code_data) != code.file_size or len(state_data) != state.file_size:
         raise ValueError('SI payload file-backed sections are incomplete')
 
     old = read_segments(image.data)
-    # P0916 smartphone_integrator PHDRs: [PT_ARM_EXIDX, PT_PHDR, PT_INTERP, PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC]
+    # smartphone_integrator PHDRs: [PT_ARM_EXIDX, PT_PHDR, PT_INTERP, PT_LOAD(RX), PT_LOAD(RW), PT_DYNAMIC]
     if [segment.kind for segment in old] != [0x70000001, 6, 3, 1, 1, 2]:
         raise ValueError(f'stock SI program headers do not match expected layout: {old}')
-    if max(align(segment.address + segment.memory_size) for segment in old if segment.kind == 1) > SI_TABLE_VA:
+    if max(align(segment.address + segment.memory_size) for segment in old if segment.kind == 1) > si.table_va:
         raise ValueError('new SI load segments would overlap stock memory')
 
     table_offset = align(len(image.data))
     table_size = (len(old) + 2) * PHDR.size
     state_offset = align(table_offset + PAGE + len(code_data))
-    table = replace(old[1], offset=table_offset, address=SI_TABLE_VA, file_size=table_size, memory_size=table_size)
-    new_code = replace(old[3], kind=1, offset=table_offset, address=SI_TABLE_VA, physical=SI_TABLE_VA,
+    table = replace(old[1], offset=table_offset, address=si.table_va, file_size=table_size, memory_size=table_size)
+    new_code = replace(old[3], kind=1, offset=table_offset, address=si.table_va, physical=si.table_va,
                        file_size=PAGE + len(code_data), memory_size=PAGE + len(code_data), flags=5, alignment=PAGE)
-    new_state = replace(old[4], kind=1, offset=state_offset, address=SI_STATE_VA, physical=SI_STATE_VA,
+    new_state = replace(old[4], kind=1, offset=state_offset, address=si.state_va, physical=si.state_va,
                         file_size=len(state_data), memory_size=state.memory_size, flags=6, alignment=PAGE)
     headers = [old[0], table, *old[2:], new_code, new_state]
 
@@ -176,31 +169,35 @@ def build_si_candidate(stock_si: Path, payload_path: Path) -> bytearray:
     return result
 
 
-def _si_link_code(code_word: int, bss_address: int) -> bytes:
+def _si_link_code(code_word: int, bss_address: int, *, profile: str = 'p0916') -> bytes:
+    si = resolve_profile(profile).si
+    link_entry = si.table_va + 0x200
     instructions = [
         0, 0xe5945000, 0, 0xe1550006, 0,  # check first word of linked SI payload code
         0, 0xe5945000, 0xe3550000, 0,     # check zero-filled state word
-        0xe3a00001, 0, 0xe3a02000 | len(SI_LINK_MESSAGE), branch(SI_LINK_ENTRY + 12 * 4, SI_WRITE_PLT, link=True),
+        0xe3a00001, 0, 0xe3a02000 | len(SI_LINK_MESSAGE), branch(link_entry + 12 * 4, si.write_plt, link=True),
         0xe3500000 | len(SI_LINK_MESSAGE), 0,
-        0xe3a00027, branch(SI_LINK_ENTRY + 16 * 4, SI_EXIT_PLT),
-        0xe3a0001d, branch(SI_LINK_ENTRY + 18 * 4, SI_EXIT_PLT),
+        0xe3a00027, branch(link_entry + 16 * 4, si.exit_plt),
+        0xe3a0001d, branch(link_entry + 18 * 4, si.exit_plt),
         0xe12fff1e,                      # inert DT_INIT / DT_FINI
     ]
     for index in (4, 8, 14):
-        instructions[index] = 0x10000000 | (branch(SI_LINK_ENTRY + index * 4, SI_LINK_ENTRY + 17 * 4) & 0x0fffffff)
-    literals = [SI_CODE_VA, code_word, bss_address, SI_LINK_ENTRY + (len(instructions) + 4) * 4]
+        instructions[index] = 0x10000000 | (branch(link_entry + index * 4, link_entry + 17 * 4) & 0x0fffffff)
+    literals = [si.code_va, code_word, bss_address, link_entry + (len(instructions) + 4) * 4]
     for slot, register, literal in ((0, 4, 0), (2, 6, 1), (5, 4, 2), (10, 1, 3)):
         instructions[slot] = 0xe59f0000 | (register << 12) | ((len(instructions) + literal - slot - 2) * 4)
     return struct.pack(f'<{len(instructions) + len(literals)}I', *instructions, *literals) + SI_LINK_MESSAGE
 
 
-def build_si_link_check(stock_si: Path, candidate_bytes: bytes) -> bytearray:
-    stock = verify_stock_si(stock_si)['e']
+def build_si_link_check(stock_si: Path, candidate_bytes: bytes, *, profile: str = 'p0916') -> bytearray:
+    si = resolve_profile(profile).si
+    link_entry = si.table_va + 0x200
+    stock = verify_stock_si(stock_si, profile=profile)['e']
     headers = read_segments(candidate_bytes)
     if len(headers) != 8 or headers[0] != read_segments(stock.data)[0] or headers[2:6] != read_segments(stock.data)[2:]:
-        raise ValueError('SI candidate segments do not match P0916')
+        raise ValueError(f'SI candidate segments do not match {profile}')
     code, state = headers[-2:]
-    if (code.address, code.flags, state.address, state.flags) != (SI_TABLE_VA, 5, SI_STATE_VA, 6):
+    if (code.address, code.flags, state.address, state.flags) != (si.table_va, 5, si.state_va, 6):
         raise ValueError('SI candidate has unexpected appended segments')
     if code.file_size < PAGE + 4 or state.memory_size < state.file_size + 4:
         raise ValueError('SI candidate is missing file-backed code or zero-filled state')
@@ -211,16 +208,16 @@ def build_si_link_check(stock_si: Path, candidate_bytes: bytes) -> bytearray:
     bss_addr = (state.address + state.file_size + 3) & ~3
     if bss_addr + 4 > state.address + state.memory_size:
         raise ValueError('SI candidate has insufficient aligned zero-filled state room')
-    diag = _si_link_code(code_word, bss_addr)
-    diag_off = code.offset + SI_LINK_ENTRY - code.address
+    diag = _si_link_code(code_word, bss_addr, profile=profile)
+    diag_off = code.offset + link_entry - code.address
     if any(candidate_bytes[diag_off:diag_off + len(diag)]):
         raise ValueError('SI header page has no unused space for diagnostic entry')
 
     result = bytearray(candidate_bytes)
     result[diag_off:diag_off + len(diag)] = diag
-    struct.pack_into('<I', result, 24, SI_LINK_ENTRY)
-    struct.pack_into('<I', result, stock.entry - 0x100000, branch(stock.entry, SI_LINK_ENTRY))
-    neutralized = {12: SI_LINK_ENTRY + 19 * 4, 13: SI_LINK_ENTRY + 19 * 4, 27: 0, 28: 0}
+    struct.pack_into('<I', result, 24, link_entry)
+    struct.pack_into('<I', result, stock.entry - 0x100000, branch(stock.entry, link_entry))
+    neutralized = {12: link_entry + 19 * 4, 13: link_entry + 19 * 4, 27: 0, 28: 0}
     dynamic = stock.sections['.dynamic']
     changes = set()
     for offset in range(dynamic[4], dynamic[4] + dynamic[5], 8):
@@ -237,28 +234,30 @@ def build_si_link_check(stock_si: Path, candidate_bytes: bytes) -> bytearray:
     return result
 
 
-def build_si_bundle(stock_si: Path, zig: str) -> tuple[bytes, bytes]:
+def build_si_bundle(stock_si: Path, zig: str, *, profile: str = 'p0916') -> tuple[bytes, bytes]:
     with tempfile.TemporaryDirectory() as td:
-        payload = compile_si_payload(zig, Path(td).resolve() / 'si_probe.elf')
-        candidate = bytes(build_si_candidate(stock_si, payload))
-        link_check = bytes(build_si_link_check(stock_si, candidate))
+        payload = compile_si_payload(zig, Path(td).resolve() / 'si_probe.elf', profile=profile)
+        candidate = bytes(build_si_candidate(stock_si, payload, profile=profile))
+        link_check = bytes(build_si_link_check(stock_si, candidate, profile=profile))
     return candidate, link_check
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stock_si', type=Path, help='stock P0916 smartphone_integrator from local backup')
+    parser.add_argument('stock_si', type=Path, help='stock smartphone_integrator from local backup')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--zig', default=ZIG_DEFAULT, help='Zig 0.14.1 compiler executable')
     parser.add_argument('--out', required=True, type=Path, help='output path for SI_TRIAL.EXE')
     parser.add_argument('--link-out', type=Path, help='optional output path for SI_LINK.EXE')
     args = parser.parse_args()
-    candidate, link_check = build_si_bundle(args.stock_si, args.zig)
+    prof = resolve_profile(args.profile)
+    candidate, link_check = build_si_bundle(args.stock_si, args.zig, profile=args.profile)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(candidate)
     if args.link_out:
         args.link_out.parent.mkdir(parents=True, exist_ok=True)
         args.link_out.write_bytes(link_check)
-    print(f'Built P0916 SI trial ({len(candidate)} B) and link check ({len(link_check)} B).')
+    print(f'Built {prof.name} SI trial ({len(candidate)} B) and link check ({len(link_check)} B).')
 
 
 if __name__ == '__main__':
