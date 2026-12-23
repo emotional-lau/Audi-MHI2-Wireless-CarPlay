@@ -33,8 +33,8 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README.txt',
     },
     'k0730_052prod': {
-        'version': 'k0730-052prod-test1',
-        'zip_dt': (2026, 12, 22, 0, 0, 0),
+        'version': 'k0730-052prod-test2',
+        'zip_dt': (2026, 12, 23, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_K0730_052PROD.txt',
     },
 }

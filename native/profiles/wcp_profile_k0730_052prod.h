@@ -65,6 +65,11 @@ static const struct {
 #define WCP_DIO_PPS_PROXY_START_ADDR    0x1227c4u
 #define WCP_DIO_DSI_CARPLAY_OFF         0x228u
 #define WCP_DIO_NIGHTMODE_OFF           0xedu
+#define WCP_DIO_SI_NOTIFY_DIRECT_CB     1
+#define WCP_DIO_SI_LAUNCHER_OFF         0x294u
+#define WCP_DIO_SI_STATE_CB_OFF         0x298u
+#define WCP_DIO_SI_STATE_DELTA_OFF      0x29cu
+#define WCP_DIO_SI_STATE_CB_ADDR        0x161eecu
 
 /* Verified K0730 052PROD (CLU7) smartphone_integrator offsets & hook variant (ASM-safe literals) */
 #define WCP_SI_CTRL_DSI_IMPL_OFF          0xb04

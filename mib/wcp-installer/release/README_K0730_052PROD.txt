@@ -1,5 +1,5 @@
 ================================================================================
-Audi MHI2 CN AUG22 K0730 (052PROD) Native Wireless CarPlay - k0730-052prod-test1
+Audi MHI2 CN AUG22 K0730 (052PROD) Native Wireless CarPlay - k0730-052prod-test2
 ================================================================================
 
 [简体中文说明在前 | English Instructions Follow Below]
@@ -21,7 +21,7 @@ Audi MHI2 CN AUG22 K0730 (052PROD) Native Wireless CarPlay - k0730-052prod-test1
    - 安装前请务必通过 M.I.B. 对车机进行完整原厂备份！
 
 3. 严格固件锁与首版测试范围：
-   - 本包为定向实车测试包（k0730-052prod-test1），仅适配国行奥迪经典 Harman MHI2：
+   - 本包为定向实车测试包（k0730-052prod-test2），仅适配国行奥迪经典 Harman MHI2：
      * CachedTrain.txt 唯一放行：MHI2_CN_AUG22_K0730（MU0729 / CLU7_MMX2_AU_CN_G22_052PROD）；
      * 三份原厂程序严格 SHA-1 门禁（不匹配将自动拒绝安装）：
        - btstack               : 836a0e7c137e17d624a2a60fbff1ebb384c01b19
@@ -79,6 +79,8 @@ Audi MHI2 CN AUG22 K0730 (052PROD) Native Wireless CarPlay - k0730-052prod-test1
 
 3. 修改为 INSTALL 并执行车机端现场安装：
    - 用纯文本编辑器将 SD 卡 mod/wcp_p0916/ACTION.txt 第一行从 CHECK 改为 INSTALL（纯 LF 换行）。
+   - 若车机此前已安装过 k0730-052prod-test1，无需先还原卸载，直接用本包覆盖 SD 卡目录并将 ACTION.txt
+     设为 INSTALL 原地升级即可（已有原厂备份会自动保留）。
    - 再次进入 M.I.B. -> Advanced Settings -> Run Custom Script 执行安装。
    - 安装器会自动将三份原厂程序备份到 SD 卡 P0916_WCP_BACKUP/stock/，校验原厂 SHA-1 后
      通过内置 wcp_patch 在车机端现场合成目标程序，写入 /mnt/app/p0916_wcp/、部署薄包装入口
@@ -138,7 +140,7 @@ English Guide
      Always create a full M.I.B. OEM backup beforehand.
 
 3. STRICT FIRMWARE LOCK & TEST SCOPE:
-   - Targeted test build (k0730-052prod-test1), strictly locked to CN Audi classic
+   - Targeted test build (k0730-052prod-test2), strictly locked to CN Audi classic
      Harman MHI2:
      * CachedTrain.txt allowlist: MHI2_CN_AUG22_K0730 (MU0729 / CLU7_MMX2_AU_CN_G22_052PROD)
      * Exact OEM ELF SHA-1 locks (any mismatch is refused automatically):
@@ -180,7 +182,9 @@ English Guide
        P0916 CHECK: PASS
      Stop immediately if CHECK fails and send P0916_DIAG/wcp-installer-01.log.
    - Change the first line of mod/wcp_p0916/ACTION.txt from CHECK to INSTALL
-     (pure LF) and run Run Custom Script again. The installer backs up the 3 stock
+     (pure LF) and run Run Custom Script again. If k0730-052prod-test1 is already
+     installed, you can upgrade in-place directly with INSTALL without restoring
+     first (existing OEM backups are preserved). The installer backs up the 3 stock
      binaries to P0916_WCP_BACKUP/stock/, verifies stock SHA-1 hashes, patches
      locally via wcp_patch, installs wrappers and the GEM menu, and restores
      /mnt/app read-only. Verify "P0916 INSTALL: PASS".

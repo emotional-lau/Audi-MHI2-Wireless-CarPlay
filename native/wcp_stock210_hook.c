@@ -1284,6 +1284,42 @@ static void dio_pps_reader_stop(void)
 
 static void *si_iap2_notify_thread(void *arg)
 {
+#if WCP_DIO_SI_NOTIFY_DIRECT_CB
+    typedef void (*si_state_cb_fn)(void *, int);
+    void *mgr = NULL;
+    void *launcher = NULL;
+    uint32_t cb_fn = 0u;
+    uint32_t cb_delta = 0u;
+
+    (void)arg;
+    /* Let CSIService::initService -> restartMdnsd -> setupService settle cleanly. */
+    (void)usleep(800000u);
+
+    pthread_mutex_lock(&g_dio_lock);
+    mgr = g_dio_mgr;
+    if (mgr) {
+        launcher = read_ptr(mgr, WCP_DIO_SI_LAUNCHER_OFF);
+        cb_fn = read_u32(mgr, WCP_DIO_SI_STATE_CB_OFF);
+        cb_delta = read_u32(mgr, WCP_DIO_SI_STATE_DELTA_OFF);
+    }
+    pthread_mutex_unlock(&g_dio_lock);
+
+    if (!mgr) {
+        wcp_log("SI_IAP2_NOTIFY_FAIL reason=no_mgr");
+        return NULL;
+    }
+    if (!launcher || cb_fn != WCP_DIO_SI_STATE_CB_ADDR || cb_delta != 0u) {
+        wcp_log("SI_IAP2_NOTIFY_FAIL reason=bad_cb launcher=%u cb=0x%x delta=0x%x",
+                launcher ? 1u : 0u, (unsigned)cb_fn, (unsigned)cb_delta);
+        return NULL;
+    }
+    {
+        si_state_cb_fn cb = (si_state_cb_fn)(uintptr_t)cb_fn;
+        cb(launcher, 1); /* SERVICESTATE_SETUP_COMPLETED (1) -> SI transitions INITIALIZING -> INITIALIZED */
+    }
+    wcp_log("SI_IAP2_NOTIFY_SENT mode=direct_cb");
+    return NULL;
+#else
     typedef void (*proxy_ctor_fn)(void *, int);
     typedef void (*proxy_notify_fn)(void *, int);
     typedef void (*proxy_dtor_fn)(void *);
@@ -1302,6 +1338,7 @@ static void *si_iap2_notify_thread(void *arg)
     dtor(proxy_buf);
     wcp_log("SI_IAP2_NOTIFY_SENT");
     return NULL;
+#endif
 }
 
 WCP_EXPORT void *_ZN4util20SharedPtrDefaultBaseaSERKS0_(void *dst, const void *src)

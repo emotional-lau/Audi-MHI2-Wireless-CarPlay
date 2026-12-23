@@ -41,6 +41,8 @@ HOOK_ABI_ADDRS: dict[str, dict[str, int]] = {
         'si_sharedptr_ret': 0x162988,
         'mgr_size': 0x360,
         'dims_off': 0x2c0,
+        'new_mgr_ret': 0x16d7a0,
+        'si_state_cb_addr': 0x161eec,
     },
 }
 
@@ -564,10 +566,14 @@ int chmod(const char *p, qnx_mode_t m) { (void)p;(void)m; return 0; }
 
 static int g_pthread_creates = 0;
 static int g_pthread_detaches = 0;
+static void *(*g_last_thread_fn)(void *) = NULL;
+static void *g_last_thread_arg = NULL;
 int pthread_mutex_lock(qnx_pthread_mutex_t *m) { (void)m; return 0; }
 int pthread_mutex_unlock(qnx_pthread_mutex_t *m) { (void)m; return 0; }
 int pthread_create(qnx_pthread_t *t, const void *a, void *(*fn)(void *), void *arg) {
-    (void)a; (void)fn; (void)arg;
+    (void)a;
+    g_last_thread_fn = fn;
+    g_last_thread_arg = arg;
     if (t) *t = 701u;
     ++g_pthread_creates;
     return 0;
@@ -648,6 +654,26 @@ static int mock_rtp_jb_init(void *jb, uint32_t rate, uint32_t bpf, uint32_t buf_
     return 0;
 }
 
+static void *mock_op_new(size_t sz, const void *tag) {
+    (void)tag;
+    return calloc(1u, sz);
+}
+
+static void mock_op_delete(void *p) {
+    (void)p;
+}
+
+#if WCP_DIO_SI_NOTIFY_DIRECT_CB
+static int g_direct_cb_calls = 0;
+static void *g_direct_cb_launcher = NULL;
+static int g_direct_cb_state = -1;
+static void mock_si_state_cb(void *launcher, int state) {
+    ++g_direct_cb_calls;
+    g_direct_cb_launcher = launcher;
+    g_direct_cb_state = state;
+}
+#endif
+
 void *dlsym(void *handle, const char *symbol) {
     (void)handle;
     if (strcmp(symbol, "close") == 0) return (void *)(uintptr_t)mock_close;
@@ -656,6 +682,8 @@ void *dlsym(void *handle, const char *symbol) {
         return (void *)(uintptr_t)mock_shared_ptr_assign;
     if (strcmp(symbol, "AirPlayReceiverSessionTearDown") == 0) return (void *)(uintptr_t)mock_teardown;
     if (strcmp(symbol, "RTPJitterBufferInit") == 0) return (void *)(uintptr_t)mock_rtp_jb_init;
+    if (strcmp(symbol, "_ZnwjRKSt9nothrow_t") == 0) return (void *)(uintptr_t)mock_op_new;
+    if (strcmp(symbol, "_ZdlPv") == 0) return (void *)(uintptr_t)mock_op_delete;
     return NULL;
 }
 
@@ -665,6 +693,8 @@ extern int CFObjectSetPropertyCString(void *obj, void *queue, void *func, uint32
 extern void *_ZN4util20SharedPtrDefaultBaseaSERKS0_(void *dst, const void *src);
 extern int AirPlayReceiverSessionTearDown(void *session, void *request, uintptr_t reason, void *done_out);
 extern int RTPJitterBufferInit(void *jb, uint32_t sample_rate, uint32_t bytes_per_frame, uint32_t buf_ms);
+extern void *_ZnwjRKSt9nothrow_t(size_t size, const void *tag);
+extern void _ZdlPv(void *ptr);
 
 void wcp_audio_relay_init(const struct wcp_audio_relay_ops *ops) { (void)ops; }
 int wcp_audio_relay_start(unsigned slot, int wire_type, uint64_t wire_fmt,
@@ -740,11 +770,13 @@ int arm_hook_abi_selftest(void) {
     /* Verify profile-specific DIO struct layout macros */
 #if defined(WCP_PROFILE_K0730_052PROD)
     if (WCP_DIO_MGR_SIZE != 0x360u || WCP_DIO_DIMS_OFFSET != 0x2c0u ||
-        WCP_DIO_IFACE_RET != 0x158cc8u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x162988u)
+        WCP_DIO_IFACE_RET != 0x158cc8u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x162988u ||
+        WCP_DIO_SI_NOTIFY_DIRECT_CB != 1)
         return -20;
 #else
     if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||
-        WCP_DIO_IFACE_RET != 0x15d9bcu || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1669a8u)
+        WCP_DIO_IFACE_RET != 0x15d9bcu || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1669a8u ||
+        WCP_DIO_SI_NOTIFY_DIRECT_CB != 0)
         return -20;
 #endif
 
@@ -808,6 +840,83 @@ int arm_hook_abi_selftest(void) {
         return -15;
     if (sp_match(dst_sp, src_sp) != dst_sp || g_pthread_creates != 1)
         return -16;
+
+#if WCP_DIO_SI_NOTIFY_DIRECT_CB
+    {
+        typedef void *(*new_trampoline_fn)(size_t, const void *);
+        void *(*notify_fn)(void *) = g_last_thread_fn;
+        void *notify_arg = g_last_thread_arg;
+        if (!notify_fn)
+            return -21;
+
+        *(volatile uint32_t *)(uintptr_t)(WCP_DIO_NEW_MGR_RET + 0x0cu) =
+            (uint32_t)(uintptr_t)_ZnwjRKSt9nothrow_t;
+        *(volatile uint32_t *)(uintptr_t)(WCP_DIO_SI_STATE_CB_ADDR + 0x08u) =
+            (uint32_t)(uintptr_t)mock_si_state_cb;
+
+        /* Test 1: no_mgr before capture must not invoke callback */
+        notify_fn(notify_arg);
+        if (g_direct_cb_calls != 0)
+            return -21;
+
+        new_trampoline_fn new_tramp = (new_trampoline_fn)(uintptr_t)(WCP_DIO_NEW_MGR_RET - 0x10u);
+        uint8_t *mgr = (uint8_t *)new_tramp(WCP_DIO_MGR_SIZE, (const void *)0x1);
+        if (!mgr)
+            return -22;
+
+        /* Test 2: NULL launcher must not invoke callback */
+        {
+            uint32_t v0 = 0u, v_cb = WCP_DIO_SI_STATE_CB_ADDR, v_d = 0u;
+            memcpy(mgr + WCP_DIO_SI_LAUNCHER_OFF, &v0, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_CB_OFF, &v_cb, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_DELTA_OFF, &v_d, 4u);
+            notify_fn(notify_arg);
+            if (g_direct_cb_calls != 0)
+                return -23;
+        }
+
+        /* Test 3: wrong cb_fn must not invoke callback */
+        {
+            uint32_t v_l = 0x12345678u, v_cb = WCP_DIO_SI_STATE_CB_ADDR - 4u, v_d = 0u;
+            memcpy(mgr + WCP_DIO_SI_LAUNCHER_OFF, &v_l, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_CB_OFF, &v_cb, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_DELTA_OFF, &v_d, 4u);
+            notify_fn(notify_arg);
+            if (g_direct_cb_calls != 0)
+                return -24;
+        }
+
+        /* Test 4: non-zero delta must not invoke callback */
+        {
+            uint32_t v_l = 0x12345678u, v_cb = WCP_DIO_SI_STATE_CB_ADDR, v_d = 4u;
+            memcpy(mgr + WCP_DIO_SI_LAUNCHER_OFF, &v_l, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_CB_OFF, &v_cb, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_DELTA_OFF, &v_d, 4u);
+            notify_fn(notify_arg);
+            if (g_direct_cb_calls != 0)
+                return -25;
+        }
+
+        /* Test 5: valid triple invokes cb(launcher, 1) */
+        {
+            uint32_t v_l = 0x12345678u, v_cb = WCP_DIO_SI_STATE_CB_ADDR, v_d = 0u;
+            memcpy(mgr + WCP_DIO_SI_LAUNCHER_OFF, &v_l, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_CB_OFF, &v_cb, 4u);
+            memcpy(mgr + WCP_DIO_SI_STATE_DELTA_OFF, &v_d, 4u);
+            notify_fn(notify_arg);
+            if (g_direct_cb_calls != 1 ||
+                g_direct_cb_launcher != (void *)0x12345678u ||
+                g_direct_cb_state != 1)
+                return -26;
+        }
+
+        /* Test 6: post-_ZdlPv clears g_dio_mgr and must not invoke callback */
+        _ZdlPv(mgr);
+        notify_fn(notify_arg);
+        if (g_direct_cb_calls != 1)
+            return -27;
+    }
+#endif
 
     /* RTPJitterBufferInit latency clamp in wireless DIO mode (48k >80ms -> 80ms, 16k >60ms -> 60ms, <=cap unchanged) */
     if (RTPJitterBufferInit((void *)0xfeed, 48000u, 4u, 1000u) != 0 ||
@@ -894,6 +1003,11 @@ def run_hook_abi_arm_tests(native: Path, zig: str, profile: str = 'p0916'):
         uc.mem_write(si_ret - 0x10, lr_stub(0x0015e008))
         # Stub at si_ret + 0x10 -> non-matching LR
         uc.mem_write(si_ret + 0x10, lr_stub(0x0015e00c))
+        if 'si_state_cb_addr' in abi:
+            new_mgr_ret = abi['new_mgr_ret']
+            uc.mem_write(new_mgr_ret - 0x10, lr_stub(0x0015e010))
+            # ldr ip, [pc, #0]; bx ip; .word 0 (filled with &mock_si_state_cb)
+            uc.mem_write(abi['si_state_cb_addr'], struct.pack('<3I', 0xe59fc000, 0xe12fff1c, 0x00000000))
 
         sctlr = uc.reg_read(UC_ARM_REG_CP_REG, (15, 0, 0, 1, 0, 0, 0))
         uc.reg_write(UC_ARM_REG_CP_REG, (15, 0, 0, 1, 0, 0, 0, sctlr | 2))

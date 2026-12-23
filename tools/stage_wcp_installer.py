@@ -52,7 +52,7 @@ PROFILE_BINARY_SHA1: dict[str, dict[str, str]] = {
         'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
         'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
         'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
-        'payload/libp0916_wcp_hook.so': '018ad26e7b297a96639b2cefde79e5149aa6bf94',
+        'payload/libp0916_wcp_hook.so': '411736823ef68a093a189710d505a38df9bd12ae',
     },
 }
 
