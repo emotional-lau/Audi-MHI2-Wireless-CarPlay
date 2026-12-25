@@ -82,6 +82,34 @@ BT_BLUESDK_ADDRS: dict[str, dict[str, int]] = {
     },
 }
 BT_BLUESDK_ADDRS['au57x_k3663'] = dict(BT_BLUESDK_ADDRS['k0730_052prod'])
+BT_BLUESDK_ADDRS['aug22_mu1438'] = {
+    'bt_global_bdc_head': 0x2e6764,
+    'RF_Register': 0x24257c,
+    'SDP_AddRecord': 0x20be50,
+    'SDP_RemoveRecord': 0x20bdd0,
+    'RF_Deregister': 0x242518,
+    'RF_Accept': 0x241ea0,
+    'RF_Credit': 0x241cc0,
+    'RF_MaxPayload': 0x241bd8,
+    'RF_Disconnect': 0x241f5c,
+    'ME_ForceDisconnectLinkWithReason': 0x1e1e58,
+    'RF_Send': 0x241d5c,
+    'CMGR_RegisterHandler': 0x2534dc,
+    'CMGR_DeregisterHandler': 0x2531b0,
+    'CMGR_CreateDataLink': 0x253494,
+    'CMGR_RemoveDataLink': 0x2530c8,
+    'CMGR_GetRemoteDevice': 0x2525d8,
+    'ME_FindDevice': 0x1df520,
+    'SDP_Query': 0x1d582c,
+    'OS_LockStack': 0x2888d4,
+    'OS_UnlockStack': 0x288848,
+    'RF_OpenClientChannel': 0x242028,
+    'EIR_Refresh': 0x1e00d4,
+    'ME_ReadLocalBdAddr': 0x1e02d4,
+    'EVM_ScheduleTask': 0x1e9900,
+    'EVM_StartTimer': 0x1e9b1c,
+    'EVM_CancelTimer': 0x1e97e8,
+}
 
 
 def set_active_bt_profile(profile: str) -> str:
@@ -112,6 +140,8 @@ def get_bt_test_addrs(profile: str) -> dict:
         'stop_sites': bt.stop_sites,
         'stock_shutdown': bt.stock_shutdown,
         'eir_site': bt.eir_site,
+        'eir_buf_off': 0x308 if profile == 'aug22_mu1438' else 0x31c,
+        'eir_len_off': 0x3f8 if profile == 'aug22_mu1438' else 0x40c,
         'bdc_head': sdk['bt_global_bdc_head'],
         'addr_to_sym': addr_to_sym,
     }
@@ -481,6 +511,8 @@ class BtstackAuthFixture:
         self.stop_sites = bt_addrs['stop_sites']
         self.stock_shutdown = bt_addrs['stock_shutdown']
         self.eir_site = bt_addrs['eir_site']
+        self.eir_buf_off = bt_addrs['eir_buf_off']
+        self.eir_len_off = bt_addrs['eir_len_off']
         self.bdc_head = bt_addrs['bdc_head']
         self.addr_to_sym = bt_addrs['addr_to_sym']
         self.candidate = candidate
@@ -855,7 +887,7 @@ class BtstackAuthFixture:
         regs[5] = OWNER
         if eir:
             regs[0] = 0
-            regs[1] = OWNER + 0x31c
+            regs[1] = OWNER + self.eir_buf_off
             regs[2] = 0
             regs[6] = OWNER
         regs[13] = EVM_SP
@@ -1325,9 +1357,9 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     # 9. EIR hook smoke check on candidate + stop hook register preservation check (first site)
     f = BtstackAuthFixture(candidate, fake_cert)
     f.start()
-    f.arm.mem_write(OWNER + 0x31c, b'\x00' * 240)
+    f.arm.mem_write(OWNER + f.eir_buf_off, b'\x00' * 240)
     f.run_hook(f.eir_site, f.eir_site + 4, eir=True)
-    assert f.arm.mem_read(OWNER + 0x40c, 1) == b'\x12'
+    assert f.arm.mem_read(OWNER + f.eir_len_off, 1) == b'\x12'
     assert 'P0916_CARPLAY_EIR_BUILT\n' in f.logs()
     assert_no_secrets(f, fake_cert, challenge, expected_sig)
     finish_and_check_cleanup(f)

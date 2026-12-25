@@ -52,6 +52,14 @@ HOOK_ABI_ADDRS: dict[str, dict[str, int]] = {
         'new_mgr_ret': 0x16d5c0,
         'si_state_cb_addr': 0x161d0c,
     },
+    'aug22_mu1438': {
+        'iface_ret': 0x141734,
+        'si_sharedptr_ret': 0x147f14,
+        'mgr_size': 0x350,
+        'dims_off': 0x2c4,
+        'new_mgr_ret': 0x1248f8,
+        'si_state_cb_addr': 0x147460,
+    },
 }
 
 
@@ -786,6 +794,16 @@ int arm_hook_abi_selftest(void) {
         WCP_DIO_IFACE_RET != 0x158ba0u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1627a8u ||
         WCP_DIO_SI_NOTIFY_DIRECT_CB != 1 || WCP_DIO_SI_STATE_CB_ADDR != 0x161d0cu)
         return -20;
+#elif defined(WCP_PROFILE_AUG22_MU1438)
+    if (WCP_DIO_MGR_SIZE != 0x350u || WCP_DIO_DIMS_OFFSET != 0x2c4u ||
+        WCP_DIO_IFACE_RET != 0x141734u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x147f14u ||
+        WCP_DIO_SI_NOTIFY_DIRECT_CB != 1 || WCP_DIO_SI_STATE_CB_ADDR != 0x147460u ||
+        WCP_DIO_SI_LAUNCHER_OFF != 0x298u || WCP_DIO_SI_STATE_CB_OFF != 0x29cu ||
+        WCP_DIO_SI_STATE_DELTA_OFF != 0x2a0u ||
+        WCP_CP210_SESS_EVENT_CLIENT != 0x2b8u || WCP_CP210_SESS_MAIN_AUDIO != 0x2c8u ||
+        WCP_CP210_SESS_ALT_AUDIO != 0xb48u || WCP_CP210_SESS_TIMING_FD != 0x13ccu ||
+        WCP_CP210_SESS_SCREEN != 0x140cu || WCP_CP210_SCREEN_AES_VALID != 0x1ecu)
+        return -20;
 #else
     if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||
         WCP_DIO_IFACE_RET != 0x15d9bcu || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1669a8u ||
@@ -982,7 +1000,7 @@ def run_hook_abi_arm_tests(native: Path, zig: str, profile: str = 'p0916'):
         e_entry, e_phoff = struct.unpack_from('<II', ex.data, 24)
         e_phentsize, e_phnum = struct.unpack_from('<HH', ex.data, 42)
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        uc.mem_map(0x150000, 0x20000)   # WCP_DIO_IFACE_RET / SHAREDPTR_RET trampolines & lr slots
+        uc.mem_map(0x120000, 0x50000)   # WCP_DIO_IFACE_RET / SHAREDPTR_RET / NEW_MGR_RET trampolines & lr slots
         uc.mem_map(0x200000, 0x100000)  # test ELF
         uc.mem_map(0x400000, 0x100000)  # stack
         for i in range(e_phnum):

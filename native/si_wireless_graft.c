@@ -3,6 +3,19 @@
 
 #include "profiles/wcp_profile.h"
 
+#ifndef WCP_SI_DP_DISCOVERED_OFF
+#define WCP_SI_DP_DISCOVERED_OFF 0x128u
+#endif
+#ifndef WCP_SI_DP_PRESENT_COUNT_OFF
+#define WCP_SI_DP_PRESENT_COUNT_OFF 0x1d0u
+#endif
+#ifndef WCP_SI_DP_PRESENT_ENTRIES_OFF
+#define WCP_SI_DP_PRESENT_ENTRIES_OFF 0x1d8u
+#endif
+#ifndef WCP_SI_WATCHER_USE_OSAL_THREAD
+#define WCP_SI_WATCHER_USE_OSAL_THREAD 0
+#endif
+
 /* Wireless CarPlay graft for Audi MHI2 CN P0916 smartphone_integrator
  * (SHA-256 c891f8bc467ca9a433f6c262d4ce68ef9e9e3a21a01fd65bdc50bc5dae0235bf).
  *
@@ -56,8 +69,14 @@ extern void *p0916_si_malloc(size_t n);
 extern void p0916_si_free(void *p);
 extern void *p0916_si_memset(void *p, int c, size_t n);
 extern void *p0916_si_memcpy(void *dst, const void *src, size_t n);
+#if WCP_SI_WATCHER_USE_OSAL_THREAD
+extern void p0916_si_util_thread_ctor(void *thread_obj, void *runnable,
+                                      const char *name, uint32_t detached, uint32_t prio);
+extern int p0916_si_osal_thread_start(void *thread_obj);
+#else
 extern void *p0916_si_dlopen(const char *path, int mode);
 extern void *p0916_si_dlsym(void *handle, const char *sym);
+#endif
 
 /* Verified P0916 ipl::basic_string<char> & ipl::vector<pair<string, string>> layout */
 struct ipl_string {
@@ -96,8 +115,10 @@ extern uint8_t *p0916_si_controller_instance_ptr; /* @ 0x1c6820 */
 extern void *p0916_si_listener_array[8];          /* @ 0x1c4c30, valid slots 1..5 */
 extern void *p0916_si_ao_reg_array[8];            /* @ 0x1c5ff0, valid slots 1..5 */
 
+#if !WCP_SI_WATCHER_USE_OSAL_THREAD
 typedef int (*qnx_pthread_create_fn)(uint32_t *tid, const void *attr, void *(*fn)(void *), void *arg);
 typedef int (*qnx_pthread_detach_fn)(uint32_t tid);
+#endif
 
 struct p0916_si_job {
     const void *const *vptr; /* +0x00 */
@@ -553,10 +574,10 @@ static uint32_t si_scan_wired_cp_present(const uint8_t *data_proxy, int32_t skip
 
     if (data_proxy == NULL)
         return 0u;
-    p0916_si_memcpy(&count, data_proxy + 0x1d0u, sizeof count);
+    p0916_si_memcpy(&count, data_proxy + (size_t)WCP_SI_DP_PRESENT_COUNT_OFF, sizeof count);
     if (count <= 0 || count > 32)
         return 0u;
-    p0916_si_memcpy(&entries, data_proxy + 0x1d8u, sizeof entries);
+    p0916_si_memcpy(&entries, data_proxy + (size_t)WCP_SI_DP_PRESENT_ENTRIES_OFF, sizeof entries);
     if (entries == NULL)
         return 0u;
     for (i = 0; i < count; i++) {
@@ -787,7 +808,7 @@ int p0916_si_job_execute(struct p0916_si_job *job)
                 si_log_name_custom(base_len);
             else
                 si_log_str("P0916_SI_NAME_FALLBACK\n");
-            p0916_si_update_discovered(dsi_impl, data_proxy + 0x128, 1u);
+            p0916_si_update_discovered(dsi_impl, data_proxy + (size_t)WCP_SI_DP_DISCOVERED_OFF, 1u);
         }
     } else if (job->action == SI_JOB_REMOVE) {
         (void)p0916_si_unlink(SI_WCP_SERVER_READY_PATH);
@@ -1154,14 +1175,44 @@ static void *si_watcher_thread(void *arg)
     }
 }
 
+#if WCP_SI_WATCHER_USE_OSAL_THREAD
+static void si_watcher_d1(void *self)
+{
+    (void)self;
+}
+
+static void si_watcher_d0(void *self)
+{
+    if (self != NULL)
+        p0916_si_free(self);
+}
+
+static void si_watcher_run(void *self, const void *thread)
+{
+    (void)self;
+    (void)thread;
+    (void)si_watcher_thread(NULL);
+}
+
+static const void *const g_si_watcher_vtable[5] = {
+    NULL,
+    NULL,
+    (const void *)si_watcher_d1,
+    (const void *)si_watcher_d0,
+    (const void *)si_watcher_run,
+};
+#endif
+
 void p0916_si_on_main_start(void)
 {
     int fd;
+#if !WCP_SI_WATCHER_USE_OSAL_THREAD
     void *handle;
     void *lookup;
     qnx_pthread_create_fn create_fn;
     qnx_pthread_detach_fn detach_fn;
     uint32_t tid = 0u;
+#endif
 
     if (p0916_si_state_magic != 0x50395349u || g_started)
         return;
@@ -1176,6 +1227,25 @@ void p0916_si_on_main_start(void)
     g_virt_deactivated = 0u;
     (void)p0916_si_unlink(SI_WCP_WIRED_ACTIVE_PATH);
 
+#if WCP_SI_WATCHER_USE_OSAL_THREAD
+    {
+        uint8_t *thr_obj = (uint8_t *)p0916_si_malloc(0x104u);
+        const void *const *vptr = &g_si_watcher_vtable[2];
+
+        if (thr_obj == NULL) {
+            si_log_str("P0916_SI_THREAD_ERR_ALLOC\n");
+            return;
+        }
+        p0916_si_memset(thr_obj, 0, 0x104u);
+        p0916_si_memcpy(thr_obj, &vptr, sizeof vptr);
+        p0916_si_util_thread_ctor(thr_obj + 4u, thr_obj, "wcp_watch", 0u, 0u);
+        if (p0916_si_osal_thread_start(thr_obj + 4u) != 0) {
+            si_log_str("P0916_SI_THREAD_ERR_CREATE\n");
+            return;
+        }
+        si_log_str("P0916_SI_THREAD_OK\n");
+    }
+#else
     /* QNX 6.5 RTLD_DEFAULT resolves against the caller's mapped module, which fails
      * for appended segment 0x1d1000; open an explicit handle on libc.so.3 instead. */
     handle = p0916_si_dlopen("libc.so.3", QNX_RTLD_LAZY | QNX_RTLD_NOLOAD);
@@ -1206,6 +1276,7 @@ void p0916_si_on_main_start(void)
     if (detach_fn != NULL)
         (void)detach_fn(tid);
     si_log_str("P0916_SI_THREAD_OK\n");
+#endif
 }
 
 void p0916_si_on_proc_start(void *proc_raw)

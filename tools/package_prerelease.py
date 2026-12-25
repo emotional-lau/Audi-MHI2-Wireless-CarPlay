@@ -42,6 +42,11 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
         'zip_dt': (2026, 12, 25, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AU57X_K3663.txt',
     },
+    'aug22_mu1438': {
+        'version': 'aug22-mu1438-test1',
+        'zip_dt': (2026, 12, 25, 0, 0, 0),
+        'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AUG22_MU1438.txt',
+    },
 }
 
 TEXT_ARCHIVE_FILES = {
