@@ -54,11 +54,22 @@ PROFILE_BINARY_SHA1: dict[str, dict[str, str]] = {
         'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
         'payload/libp0916_wcp_hook.so': '411736823ef68a093a189710d505a38df9bd12ae',
     },
+    'au57x_k3663': {
+        'payload/btstack.wcpatch': 'ced2fe5790fe6524a7dffcd164caf3f9fd3bed9e',
+        'payload/smartphone_integrator.wcpatch': '93cdbb37b3a24a4ea23049d8b36ff0f522740e20',
+        'payload/connectionmanager.wcpatch': 'd8c878a13c8b0098a14ba1bf03a4dd23c59f8375',
+        'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
+        'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
+        'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
+        'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
+        'payload/libp0916_wcp_hook.so': 'd34ca6d3320dde446ce1de9cec58935e629c8519',
+    },
 }
 
 PROFILE_ALLOWED_TRAINS: dict[str, str] = {
     'p0916': 'MHI2_CN_AU37x_P0916 MHI2_CN_AU37x_P1003',
     'k0730_052prod': 'MHI2_CN_AUG22_K0730',
+    'au57x_k3663': 'MHI2_ER_AU57x_K3663_1 MHI2_ER_AU57x_K3663',
 }
 
 

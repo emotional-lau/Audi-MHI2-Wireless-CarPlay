@@ -37,6 +37,11 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
         'zip_dt': (2026, 12, 23, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_K0730_052PROD.txt',
     },
+    'au57x_k3663': {
+        'version': 'au57x-k3663-test1',
+        'zip_dt': (2026, 12, 25, 0, 0, 0),
+        'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AU57X_K3663.txt',
+    },
 }
 
 TEXT_ARCHIVE_FILES = {

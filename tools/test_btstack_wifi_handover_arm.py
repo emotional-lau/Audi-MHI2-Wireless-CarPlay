@@ -17,7 +17,9 @@ from test_btstack_auth_resp_arm import (
     finish_and_check_cleanup,
     make_frame,
     parse_frame,
+    set_active_bt_profile,
 )
+from wcp_profiles import ALL_PROFILES
 
 WIFI_CFG_PATH = RAM_DIR + 'wifi.once'
 
@@ -153,7 +155,15 @@ def finish_auth(f, *, defer_last_aa03_tx=False):
     f.tx_bytes.clear()
 
 
-def verify_all(candidate, signer_bytes=None):
+def verify_all(candidate, signer_bytes=None, profile='p0916'):
+    prev_profile = set_active_bt_profile(profile)
+    try:
+        _verify_all_impl(candidate, signer_bytes=signer_bytes, profile=profile)
+    finally:
+        set_active_bt_profile(prev_profile)
+
+
+def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     fake_cert = bytes((i * 7 + 3) & 0xff for i in range(908))
     challenge = bytes(range(10, 30))
     expected_sig = bytes((255 - (i * 3)) & 0xff for i in range(128))
@@ -418,12 +428,13 @@ def verify_all(candidate, signer_bytes=None):
     finish_and_check_cleanup(f)
 
     mode_label = 'coupled mfi_signer + btstack' if signer_bytes is not None else 'btstack (mocked IPC)'
-    print(f'PASS: All 7 Wi-Fi handover ARM Unicorn scenarios passed ({mode_label}).')
+    print(f'PASS: [{profile}] All 7 Wi-Fi handover ARM Unicorn scenarios passed ({mode_label}).')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--signer', type=Path, help='optional mfi_signer for coupled end-to-end IPC check')
     args = parser.parse_args()
-    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None)
+    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None, profile=args.profile)

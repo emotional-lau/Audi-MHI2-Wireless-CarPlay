@@ -81,6 +81,7 @@ BT_BLUESDK_ADDRS: dict[str, dict[str, int]] = {
         'EVM_CancelTimer': 0x1e8754,
     },
 }
+BT_BLUESDK_ADDRS['au57x_k3663'] = dict(BT_BLUESDK_ADDRS['k0730_052prod'])
 
 
 def set_active_bt_profile(profile: str) -> str:

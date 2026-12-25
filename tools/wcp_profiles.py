@@ -3,17 +3,18 @@
 Supported profiles:
 - p0916: Audi MHI2 CN AU37x P0916 (MU0916) / P1003
 - k0730_052prod: Audi MHI2 CN AUG22 K0730 (MU0729, CLU7_MMX2_AU_CN_G22_052PROD)
+- au57x_k3663: Audi MHI2 EU AU57x K3663 (MU1425, CLU7_MMX2_AU_ER_G11_302PROD)
 
 Reserved profiles:
 - k0730_053prod: Offline firmware package variant (reserved for future enablement)
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from p0916_dio_si_audit import EXPECTED_SI_SHA, SI_PROVEN_WORDS
 
 
-SUPPORTED_PROFILES = ('p0916', 'k0730_052prod')
+SUPPORTED_PROFILES = ('p0916', 'k0730_052prod', 'au57x_k3663')
 RESERVED_PROFILES = ('k0730_053prod',)
 ALL_PROFILES = SUPPORTED_PROFILES + RESERVED_PROFILES
 
@@ -355,9 +356,83 @@ K0730_052PROD_PROFILE = FirmwareProfile(
 )
 
 
+AU57X_K3663_PROFILE = FirmwareProfile(
+    name='au57x_k3663',
+    c_macro='WCP_PROFILE_AU57X_K3663',
+    cm=replace(
+        K0730_052PROD_PROFILE.cm,
+        size=755113,
+        sha1='351344c9cc13d7afe83661078df0eb3428131a62',
+        sha256='debac69f03a95693109ba0bd39b40444d117889b76d626384c69cf363542b182',
+    ),
+    si=SiProfile(
+        sha256='108e2dce51c5cbdffd7bc7d51d727410447b34237396c9470ab7def8ff1c1cbe',
+        ld_relpath='profiles/si_wireless_graft_au57x_k3663.ld',
+        table_va=0x1d0000,
+        code_va=0x1d1000,
+        state_va=0x1d8000,
+        write_plt=0x11516c,
+        exit_plt=0x1154e4,
+        sites=(
+            (0x161020, 'p0916_si_main_hook', True),
+            (0x18a170, 'p0916_si_proc_start_hook', True),
+            (0x167360, 'p0916_si_port_check_hook', False),
+            (0x17e6b4, 'p0916_si_prepare_hook', False),
+            (0x17e28c, 'p0916_si_cleanup_hook', False),
+            (0x185f70, 'p0916_si_connect_same_hook', False),
+            (0x17ab7c, 'p0916_si_insert_present_hook', True),
+            (0x167a98, 'p0916_si_remove_present_hook', False),
+            (0x17f188, 'p0916_si_disconnect_hook', True),
+            (0x1819c0, 'p0916_si_connect_hook', True),
+            (0x162a1c, 'p0916_si_restart_has_flag_hook', True),
+        ),
+        required_plt=K0730_052PROD_PROFILE.si.required_plt,
+        proven_words={
+            0x161020: 0xebfed036,  # bl 0x115100 (_ZN8servmngt4initEiPPKc)
+            0x18a170: 0xebfe2a74,  # bl 0x114b48 (_ZN4osal10ProcessTNG5startEv)
+            0x167360: 0xe3510000,  # cmp r1, #0 (CarPlay port check)
+            0x17e6b4: 0xea00002b,  # prepare CarPlay switch: b 0x17e768
+            0x17e6e0: 0xe1a00006,  # prepare non-OTG fast path: mov r0, r6
+            0x17e768: 0xe59f322c,  # prepare stock OTG path
+            0x17e28c: 0xea00005b,  # cleanup CarPlay switch: b 0x17e400
+            0x17e400: 0xe59f3204,  # cleanup stock OTG path
+            0x17e4b0: 0xe1a00006,  # cleanup non-OTG fast path: mov r0, r6
+            0x17e4b4: 0xe3a01001,  # mov r1, #1
+            0x17e4b8: 0xebfffcf4,  # bl checkRunningJob (0x17d890)
+            0x17ab7c: 0xebffc97f,  # bl insertPresentDevice (0x16d180)
+            0x16d180: 0xe92d47f0,  # insertPresentDevice prologue
+            0x167a98: 0xe59021d0,  # removePresentDevice entry: ldr r2, [r0, #0x1d0]
+            0x167a9c: 0xe92d41f0,  # removePresentDevice resume
+            0x17f188: 0xebff8e77,  # bl disconnectDevice (0x162b6c)
+            0x162b6c: 0xe92d4070,  # disconnectDevice prologue
+            0x1819c0: 0xebff8aae,  # bl connect (0x164480)
+            0x164480: 0xe92d41f0,  # connect prologue
+            0x185d34: 0xe92d47f0,  # CSIStateRunning::onJob_connect prologue
+            0x185f70: 0xe5963060,  # onJob_connect same-device site: ldr r3, [r6, #0x60]
+            0x185f74: 0xe28d5010,  # onJob_connect resume
+            0x185e84: 0xe28ddc01,  # onJob_connect epilogue: add sp, sp, #0x100
+            0x162a14: 0xe92d4010,  # onEvent_restartRequest prologue
+            0x162a18: 0xe3a03001,  # mov r3, #1
+            0x162a1c: 0xe5c035ea,  # strb r3, [r0, #0x5ea]
+            0x162a20: 0xe1a04000,  # mov r4, r0
+            0x163198: 0xe92d4070,  # onEvent_deviceRemoved prologue
+            0x181f8c: 0xe92d4ff0,  # updateDiscoveredDevices prologue
+            0x181ae8: 0xe92d4ff0,  # updateDeviceConnectionState prologue
+            0x140f18: 0xe92d4070,  # ActiveObject job enqueue prologue
+            0x13fd70: 0xe3a00000,  # ActiveObjectEvent vptr[3] (0x13fd74: bx lr)
+        },
+    ),
+    bt=replace(
+        K0730_052PROD_PROFILE.bt,
+        sha256='6b1df55af4cbf7f0970eb84ce464756396a924d7c48342d5b7411b0373fce162',
+    ),
+)
+
+
 _PROFILES: dict[str, FirmwareProfile] = {
     'p0916': P0916_PROFILE,
     'k0730_052prod': K0730_052PROD_PROFILE,
+    'au57x_k3663': AU57X_K3663_PROFILE,
 }
 
 

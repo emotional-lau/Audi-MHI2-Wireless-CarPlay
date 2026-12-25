@@ -44,6 +44,14 @@ HOOK_ABI_ADDRS: dict[str, dict[str, int]] = {
         'new_mgr_ret': 0x16d7a0,
         'si_state_cb_addr': 0x161eec,
     },
+    'au57x_k3663': {
+        'iface_ret': 0x158ba0,
+        'si_sharedptr_ret': 0x1627a8,
+        'mgr_size': 0x360,
+        'dims_off': 0x2c0,
+        'new_mgr_ret': 0x16d5c0,
+        'si_state_cb_addr': 0x161d0c,
+    },
 }
 
 
@@ -772,6 +780,11 @@ int arm_hook_abi_selftest(void) {
     if (WCP_DIO_MGR_SIZE != 0x360u || WCP_DIO_DIMS_OFFSET != 0x2c0u ||
         WCP_DIO_IFACE_RET != 0x158cc8u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x162988u ||
         WCP_DIO_SI_NOTIFY_DIRECT_CB != 1)
+        return -20;
+#elif defined(WCP_PROFILE_AU57X_K3663)
+    if (WCP_DIO_MGR_SIZE != 0x360u || WCP_DIO_DIMS_OFFSET != 0x2c0u ||
+        WCP_DIO_IFACE_RET != 0x158ba0u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x1627a8u ||
+        WCP_DIO_SI_NOTIFY_DIRECT_CB != 1 || WCP_DIO_SI_STATE_CB_ADDR != 0x161d0cu)
         return -20;
 #else
     if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||

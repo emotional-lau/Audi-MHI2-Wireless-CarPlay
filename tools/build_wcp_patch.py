@@ -69,6 +69,14 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
         Profile('connectionmanager', 'connectionmanager.patched',
                 'f981f14a4f6da84616c74cacc0bd7c8a759ad89a', '5be7fef492e6696138403221459b37188ee99b74'),
     ),
+    'au57x_k3663': (
+        Profile('btstack', 'btstack.patched',
+                'a0f51b7d3a93240dc819f3af01e9242c68ac57aa', '67a00557f1e1f34c5dd518909012263dec7b18e3'),
+        Profile('smartphone_integrator', 'smartphone_integrator.patched',
+                '4890d013644b3049e16ae2ebcb4e279f6271acf9', '38863653cc9cbae6562bd520c8db3a764915e1fb'),
+        Profile('connectionmanager', 'connectionmanager.patched',
+                '351344c9cc13d7afe83661078df0eb3428131a62', '401787cc3e944cfc122c78c573de5447a3c845b4'),
+    ),
 }
 
 

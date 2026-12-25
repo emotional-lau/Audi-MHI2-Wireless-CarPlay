@@ -33,6 +33,11 @@ INSTALLER_TEST_PROFILES: dict[str, dict] = {
         'alt_trains': (),
         'rejected_trains': ('MHI2_CN_AU37x_P0916', 'MHI2_CN_AU37x_P1003', 'MHI2_ER_AU37x_P5089'),
     },
+    'au57x_k3663': {
+        'primary_train': 'MHI2_ER_AU57x_K3663',
+        'alt_trains': ('MHI2_ER_AU57x_K3663_1',),
+        'rejected_trains': ('MHI2_CN_AU37x_P0916', 'MHI2_CN_AU37x_P1003', 'MHI2_CN_AUG22_K0730', 'MHI2_ER_AU37x_P5089'),
+    },
 }
 
 MAC_RE = re.compile(r'\b(?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}\b')
