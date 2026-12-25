@@ -23,6 +23,7 @@
 > - **完整技术实现与使用手册**：👉 **[点击查看中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)**（[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN) · [安装与原厂还原](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Installation-and-Uninstall) · [GEM 绿菜单](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/GEM-Control-Menu) · [第三方 VC 扩展钩子](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Third-Party-VC-Hooks) · [常见问题 FAQ](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/FAQ)）。
 > - **本版正式支持固件**：国行 **`MHI2_CN_AU37x_P0916`（MU0916）**（含逐字节同源白名单 **`MHI2_CN_AU37x_P1003`**）与国行 **`MHI2_CN_AUG22_K0730`（MU0729 / `052PROD`）**，安装包严格遵循**零原厂二进制分发**原则，全部补丁均在车机端核验原厂 SHA-1 后现场合成。
 > - **后续版本规划**：EU 欧版固件（如 `MHI2_ER_AU57x_K3663`、`MHI2_ER_AUG22_K3344 / K3346`，当前实验测试中）及国行 `AU57x K1006_2` 测试版**待社区实车测试结束后将在后续正式版本中加入**；**单一包多固件支持**也将随后续版本**视实际情况而定**评估加入。欢迎社区开发者 Fork 或提交 PR 共同适配更多经典 Tegra MHI2 固件！
+> - **其他固件适配与社区交流**：如需其他经典 Tegra `MHI2_*` 固件适配、参与测试或日常交流，欢迎前往 **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** 留言车型与完整 `Train` / `MU` 版本号（暂无需公开上传任何备份文件）；Bug 反馈请提交至 [Issues](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues)。
 
 ---
 
@@ -34,6 +35,7 @@
 | **`MHI2_CN_AUG22_K0730`**（MU0729 / `052PROD`） | 国行 B9 A4L / A5 / Q5、4M Q7（经典 MHI2） | ✅ **正式支持（实车点亮验收；不含 `053PROD`）** | `MHI2-Wireless-CarPlay-v1.0.0-K0730-052PROD.zip` |
 | **`MHI2_CN_AU57x_K1006_2`**（MU1005） | 国行 C7.5 A6L / A7 | 🧪 实验测试中（见独立 Pre-release，待测试收口后合入） | — |
 | **`MHI2_ER_AU57x_K3663`**（MU1425）<br>**`MHI2_ER_AUG22_K3344 / K3346`**（MU1438） | 欧版 C7 A6/A7、欧版 B9 A4/A5/Q5/Q7 | 🧪 实验测试中（待测试结束后于后续正式版加入 EU 支持） | — |
+| 其他经典 Tegra `MHI2_*` 固件 | 经典 Harman MHI2（需带原厂 Wi‑Fi 热点与有线 CarPlay） | 💬 欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 登记车型与 `Train` 申请适配 | — |
 | 高通 `MHI2Q_*`、`MHIG_*`、`MST2_*`、`MH2P_*` | 非经典 Tegra MHI2 平台 | ❌ **不支持（架构不同）** | — |
 
 > **零成本平滑升级**：此前已安装 `v0.1.0-beta.1`、`v0.1.0-beta.2` 或 `k0730-052prod-test1/test2` 的车主**无需先卸载还原**，直接运行 `v1.0.0` 的 `CHECK -> INSTALL` 即可自动完成 `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp` 无损迁移（保留原有 `.orig` 备份、配对与开关状态）并自动清理旧目录与旧绿菜单文件。
