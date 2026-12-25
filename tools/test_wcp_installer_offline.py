@@ -1,4 +1,4 @@
-"""Offline static + simulated-root integration tests for the P0916 Native Wireless CarPlay installer and GEM."""
+"""Offline static + simulated-root integration tests for the MHI2 Wireless CarPlay installer and GEM."""
 
 import argparse
 import hashlib
@@ -12,7 +12,8 @@ import sys
 import tempfile
 
 import stage_wcp_installer as stager
-from build_wcp_patch import BUILD_DIR, PROFILES
+from build_wcp_patch import BUILD_DIR, PROFILES, get_patch_profiles
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_SRC = REPO_ROOT / 'mib' / 'wcp-installer'
@@ -20,6 +21,18 @@ STOCK_HASHES = {
     'btstack': 'd66bb2b5995a0034953f3b7f514c97a1bb0ec6d8',
     'smartphone_integrator': '53d46e8e033e6526f2081f7110fc0ae76bc11752',
     'connectionmanager': '34ba56a1f48400f2bb5a9421d16c19422d6a1df3',
+}
+INSTALLER_TEST_PROFILES: dict[str, dict] = {
+    'p0916': {
+        'primary_train': 'MHI2_CN_AU37x_P0916',
+        'alt_trains': ('MHI2_CN_AU37x_P1003',),
+        'rejected_trains': ('MHI2_ER_AU37x_P5089', 'MHI2_CN_AUG22_K0730'),
+    },
+    'k0730_052prod': {
+        'primary_train': 'MHI2_CN_AUG22_K0730',
+        'alt_trains': (),
+        'rejected_trains': ('MHI2_CN_AU37x_P0916', 'MHI2_CN_AU37x_P1003', 'MHI2_ER_AU37x_P5089'),
+    },
 }
 
 MAC_RE = re.compile(r'\b(?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}\b')
@@ -160,6 +173,17 @@ def run_static_checks(sh_bin: str):
                     f'{p.name}:{idx}: cardless runtime/GEM/wrapper script must not rely on missing MMX command: {st}'
                 )
 
+        if p.parent.name != 'release' and p.suffix in ('.sh', '.esd'):
+            for forbidden_ui in (
+                '=>P0916_WCP<=',
+                'P0916 Native Wireless CarPlay',
+                'P0916 CHECK:',
+                'P0916 INSTALL:',
+                'P0916 RESTORE:',
+                'P0916 ERROR:',
+            ):
+                assert forbidden_ui not in text, f'{p.name}: forbidden legacy user-facing string {forbidden_ui!r}'
+
     print(f'PASS: Static checks passed on {len(all_files)} wcp-installer files.')
 
 
@@ -198,7 +222,7 @@ exit 0
         'sync': f'#!/bin/sh\necho "sync" >> "{log_file.as_posix()}"\nexit 0\n',
         'pfctl': f'#!/bin/sh\necho "pfctl $*" >> "{log_file.as_posix()}"\nexit 0\n',
         'uaputl': f'#!/bin/sh\necho "uaputl $*" >> "{log_file.as_posix()}"\nexit 0\n',
-        'pidin': '#!/bin/sh\ncase "$*" in\n  *"%e"*) echo "100 1 mnt/app/p0916_wcp/bin/smartphone_integrator"; echo "101 1 mnt/app/eso/bin/apps/btstack.orig" ;;\n  *) echo "100 mnt/app/p0916_wcp/bin/smartphone_integrator"; echo "101 mnt/app/eso/bin/apps/btstack.orig" ;;\nesac\nexit 0\n',
+        'pidin': '#!/bin/sh\ncase "$*" in\n  *"%e"*) echo "100 1 mnt/app/mhi2_wcp/bin/smartphone_integrator"; echo "101 1 mnt/app/eso/bin/apps/btstack.orig" ;;\n  *) echo "100 mnt/app/mhi2_wcp/bin/smartphone_integrator"; echo "101 mnt/app/eso/bin/apps/btstack.orig" ;;\nesac\nexit 0\n',
         'sloginfo': '#!/bin/sh\necho "Jan 01 00:00:10.000 btstack started ok"\necho "Jan 01 00:00:11.000 btstack peer 11:22:33:44:55:66"\nexit 0\n',
         'df': '#!/bin/sh\nif [ "${WCP_TEST_QNX_DF:-0}" = 1 ]; then\n  echo "/dev/sysramdisk0t77        20479       373     20106       2%  /ramdisk/"\nelse\n  echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n  echo "/dev/sysramdisk0t77 20479 600 19879 3% /ramdisk/"\nfi\nexit 0\n',
     }.items():
@@ -221,7 +245,7 @@ def tree_snapshot(root: Path):
     return snap
 
 
-def build_sim_root(base: Path, stock_bins: dict[str, bytes]):
+def build_sim_root(base: Path, stock_bins: dict[str, bytes], *, primary_train: str = 'MHI2_CN_AU37x_P0916'):
     root = base / 'sim_root'
     for rel in (
         'mnt/app/eso/bin/apps',
@@ -243,7 +267,7 @@ def build_sim_root(base: Path, stock_bins: dict[str, bytes]):
         p.write_bytes(data)
         p.chmod(0o755)
 
-    (root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+    (root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text(f'{primary_train}\n', encoding='utf-8')
     (root / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
     (root / 'etc/pf.conf').write_text('block all\n', encoding='utf-8')
     (root / 'etc/eso/production/dio_manager.json').write_text(
@@ -251,6 +275,10 @@ def build_sim_root(base: Path, stock_bins: dict[str, bytes]):
     )
     (root / 'mnt/app/eso/hmi/lib/libcarplay_hook.so').write_bytes(b'CHEFRANOV_SO')
     (root / 'mnt/app/eso/hmi/lsd/jars/coverart_hook.jar').write_bytes(b'CUSTOM_FIXED_COVERART_JAR')
+    # Pre-existing system core dumps to verify Scheme A baseline exclusion
+    (root / 'mnt/ota/system/core/01').mkdir(parents=True, exist_ok=True)
+    (root / 'mnt/ota/system/core/btstack.old.core.gz').write_bytes(b'OLD_BT_CORE')
+    (root / 'mnt/ota/system/core/01/dio_manager.old.core').write_bytes(b'OLD_DIO_CORE')
 
     # Synthetic SD pairing & Wi-Fi pass (strictly dummy values)
     (root / 'fs/sda0/P0916_WCP_PAIR/pairing_id.txt').write_text('11111111-2222-4333-8444-555555555555\n', encoding='utf-8')
@@ -272,22 +300,29 @@ def pin_test_manifest(pkg: Path):
     script.write_bytes(raw)
 
 
-def refresh_test_manifest(pkg: Path):
-    files = [*stager.BINARY_SHA1, *stager.TEXT_FILES]
+def refresh_test_manifest(pkg: Path, *, profile: str = 'p0916'):
+    files = [*stager.get_binary_sha1(profile), *stager.TEXT_FILES]
     (pkg / 'manifest.txt').write_bytes(
         ''.join(f'{sha1_of(pkg / rel)}  {rel}\n' for rel in files).encode('ascii'))
     pin_test_manifest(pkg)
 
 
-def build_pkg(pkg_dir: Path, *, payload_tag: bytes = b'V1'):
-    files = stager.stage_bundle(pkg_dir)
+def build_pkg(pkg_dir: Path, *, payload_tag: bytes = b'V1', profile: str = 'p0916'):
+    files = stager.stage_bundle(pkg_dir, profile=profile)
+    binary_sha1 = stager.get_binary_sha1(profile)
+    patch_profiles = get_patch_profiles(profile)
     assert files['ACTION.txt'] == b'CHECK\n'
-    assert files[stager.BUNDLE_MARKER] == b'p0916_wcp_bundle\n'
-    assert b'"P0916 Native Wireless CarPlay"' in files['gem/y_p0916_wcp.esd']
+    assert files[stager.BUNDLE_MARKER] == b'mhi2_wcp_bundle\n'
+    assert b'"MHI2 Wireless CarPlay"' in files['gem/y_mhi2_wcp.esd']
+    assert b'screen =>MHI2_WCP<= main' in files['gem/y_mhi2_wcp.esd']
+    assert b'"MHI2 Wireless CarPlay (Free & Open Source, GNU GPLv3)"' in files['gem/y_mhi2_wcp.esd']
+    assert b'"If you paid for this software, you were scammed."' in files['gem/y_mhi2_wcp.esd']
+    assert b'"Author: emotional-lau"' in files['gem/y_mhi2_wcp.esd']
+    assert b'"Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay"' in files['gem/y_mhi2_wcp.esd']
     assert len(files['manifest.txt'].splitlines()) == 19
-    assert set(files) == {*stager.BINARY_SHA1, *stager.TEXT_FILES, 'manifest.txt',
+    assert set(files) == {*binary_sha1, *stager.TEXT_FILES, 'manifest.txt',
                           'wcp_installer.sh', 'ACTION.txt', stager.BUNDLE_MARKER}
-    for p in PROFILES:
+    for p in patch_profiles:
         assert not (pkg_dir / 'payload' / p.name).exists()
         assert (pkg_dir / 'payload' / (p.name + '.wcpatch')).read_bytes().startswith(b'WCPATCH1')
     for name in ('mfi_cert', 'mfi_signer'):
@@ -296,12 +331,12 @@ def build_pkg(pkg_dir: Path, *, payload_tag: bytes = b'V1'):
         # Exercise an upgrade with the same approved targets and a different runtime file.
         with (pkg_dir / 'runtime/wcp_prep_ram.sh').open('ab') as f:
             f.write(b'\n# fixture ' + payload_tag + b'\n')
-        refresh_test_manifest(pkg_dir)
+        refresh_test_manifest(pkg_dir, profile=profile)
 
 
 def run_arm_patch(tool: Path, source: Path, delta: Path, dest: Path):
     """Adapter for Git Bash. The actual staged QNX ELF runs under Unicorn."""
-    assert dest.parent.resolve() == (Path(os.environ['WCP_ROOT']) / 'mnt/app/p0916_wcp/.stage/bin').resolve()
+    assert dest.parent.resolve() == (Path(os.environ['WCP_ROOT']) / 'mnt/app/mhi2_wcp/.stage/bin').resolve()
     assert source.name in (dest.name, dest.name + '.orig')
     assert delta.name == dest.name + '.wcpatch'
     tool_sha = sha1_of(tool)
@@ -323,9 +358,6 @@ def run_arm_patch(tool: Path, source: Path, delta: Path, dest: Path):
     if cache_file is not None and not no_cache and cache_file.is_file():
         result = cache_file.read_bytes()
     else:
-        emu_env = os.environ.get('P0916_EMU')
-        if emu_env:
-            sys.path.insert(0, emu_env)
         from p0916_arm_calls import Exec
         from test_wcp_patch import PatchRun
         result = PatchRun(Exec(tool), source.read_bytes(), delta.read_bytes()).run(0)
@@ -388,7 +420,7 @@ def run_sh(sh_bin: str, script: Path, args: list[str], root: Path, mock_bin: Pat
     return res
 
 
-def test_package_rejections(sh_bin, pkg, root, sd, mock_bin, tmp):
+def test_package_rejections(sh_bin, pkg, root, sd, mock_bin, tmp, *, profile: str = 'p0916'):
     baseline = tree_snapshot(root)
     reject = tmp / 'rejected'
     shutil.copytree(pkg, reject)
@@ -417,7 +449,7 @@ def test_package_rejections(sh_bin, pkg, root, sd, mock_bin, tmp):
     previous = tree_snapshot(pkg)
     for override in ({'cert': tool}, {'signer': delta}, {'patch_dir': delta.parent}):
         try:
-            stager.stage_bundle(pkg, **override)
+            stager.stage_bundle(pkg, profile=profile, **override)
         except (FileNotFoundError, ValueError):
             pass
         else:
@@ -436,42 +468,54 @@ def check_patch_failure(sh_bin, pkg, root, sd, mock_bin, fault):
              else 'reconstructed SHA-1 mismatch for connectionmanager')
     assert res.returncode != 0 and error in res.stdout, res.stdout
     if fault == 'exit':
-        assert 'P0916 PATCH OUT: sim-patch-err' in res.stdout, res.stdout
-    assert 'P0916 ROLLBACK: completed.' in res.stdout
+        assert 'MHI2 WCP PATCH OUT: sim-patch-err' in res.stdout, res.stdout
+    assert 'MHI2 WCP ROLLBACK: completed.' in res.stdout
     assert tree_snapshot(root) == baseline
     assert tree_snapshot(sd / 'P0916_WCP_PAIR') == pairing
     assert (root / '.mock_app_mode').read_text().strip() == 'ro'
     print(f'PASS: patch failure {fault}, exact rollback.', flush=True)
 
 
-def verify_installed(root: Path, pkg: Path):
-    app = root / 'mnt/app/p0916_wcp'
+def verify_installed(root: Path, pkg: Path, *, profile: str = 'p0916'):
+    patch_profiles = get_patch_profiles(profile)
+    binary_sha1 = stager.get_binary_sha1(profile)
+    app = root / 'mnt/app/mhi2_wcp'
     assert not (app / '.stage').exists() and not (app / '.prev').exists()
     assert not list(app.rglob('*.wcpatch')) and not list(app.rglob('wcp_patch'))
-    for profile in PROFILES:
-        installed = app / 'bin' / profile.name
-        assert sha1_of(installed) == profile.candidate_sha1
-        assert installed.read_bytes() == (BUILD_DIR / profile.candidate).read_bytes()
+    for p in patch_profiles:
+        installed = app / 'bin' / p.name
+        assert sha1_of(installed) == p.candidate_sha1
+        assert installed.read_bytes() == (BUILD_DIR / p.candidate).read_bytes()
     for name in ('mfi_cert', 'mfi_signer', 'wcp_wifi_cfg'):
-        assert sha1_of(app / 'bin' / name) == stager.BINARY_SHA1['payload/' + name]
-    assert sha1_of(app / 'lib/libp0916_wcp_hook.so') == stager.BINARY_SHA1['payload/libp0916_wcp_hook.so']
+        assert sha1_of(app / 'bin' / name) == binary_sha1['payload/' + name]
+    assert sha1_of(app / 'lib/libp0916_wcp_hook.so') == binary_sha1['payload/libp0916_wcp_hook.so']
     assert sha1_of(app / 'conf/manifest.installed') == sha1_of(pkg / 'manifest.txt')
 
 
-def run_integration_tests(sh_bin: str, app_image: Path):
-    assert app_image.is_dir(), f'Missing stock appimg: {app_image}'
-    stock_bins = {
-        name: (app_image / 'eso/bin/apps' / name).read_bytes()
-        for name in STOCK_HASHES
-    }
-    for name, expected in STOCK_HASHES.items():
-        assert hashlib.sha1(stock_bins[name]).hexdigest() == expected, f'Local stock {name} SHA-1 mismatch'
+def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916'):
+    resolve_profile(profile)
+    pcfg = INSTALLER_TEST_PROFILES[profile]
+    patch_profiles = get_patch_profiles(profile)
+    stock_hashes = {p.name: p.original_sha1 for p in patch_profiles}
+    src_dir = app_image
+    primary_train = pcfg['primary_train']
+    alt_trains = pcfg['alt_trains']
+    rejected_trains = pcfg['rejected_trains']
+    assert src_dir.is_dir(), f'Missing stock dir for {profile}: {src_dir}'
+    stock_bins = {}
+    for name, expected in stock_hashes.items():
+        cand = src_dir / 'eso/bin/apps' / name
+        if not cand.is_file():
+            cand = src_dir / name
+        data = cand.read_bytes()
+        assert hashlib.sha1(data).hexdigest() == expected, f'Local stock {profile} {name} SHA-1 mismatch'
+        stock_bins[name] = data
 
-    with tempfile.TemporaryDirectory(prefix='wcp_inst_test_') as td:
+    with tempfile.TemporaryDirectory(prefix=f'wcp_inst_test_{profile}_') as td:
         td_path = Path(td).resolve()
-        root, mock_bin = build_sim_root(td_path, stock_bins)
+        root, mock_bin = build_sim_root(td_path, stock_bins, primary_train=primary_train)
         pkg = td_path / 'pkg_v1'
-        build_pkg(pkg, payload_tag=b'V1')
+        build_pkg(pkg, payload_tag=b'V1', profile=profile)
         installer = pkg / 'wcp_installer.sh'
         sd = root / 'fs/sda0'
         baseline_snap = tree_snapshot(root)
@@ -479,32 +523,51 @@ def run_integration_tests(sh_bin: str, app_image: Path):
 
         # 1. CHECK on stock
         r1 = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
-        assert 'P0916 CHECK: PASS' in r1.stdout
-        notice = 'Free & Open Source (GPLv3)\nOfficial download is free.'
+        assert 'MHI2 WCP CHECK: PASS' in r1.stdout
+        notice = (
+            'Free & Open Source (GNU GPLv3)\n'
+            'If you paid for this software, you were scammed.\n'
+            'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
+        )
         assert r1.stdout.count(notice) == 1
         assert 'Install state : stock' in r1.stdout
         assert f'sha1={cover_sha_before}' in r1.stdout
         assert tree_snapshot(root) == baseline_snap
-        test_package_rejections(sh_bin, pkg, root, sd, mock_bin, td_path)
+        test_package_rejections(sh_bin, pkg, root, sd, mock_bin, td_path, profile=profile)
 
-        # 1b. Firmware train allowlist: P1003 passes CHECK; unknown/missing train rejected cleanly
+        # 1b. Firmware train allowlist + unknown/missing train + wrong stock ELF rejection
         train_file = root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt'
-        train_file.write_text('MHI2_CN_AU37x_P1003\n', encoding='utf-8')
-        r1_p1003 = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
-        assert 'Firmware train lock : PASS (MHI2_CN_AU37x_P1003' in r1_p1003.stdout
-        assert 'P0916 CHECK: PASS' in r1_p1003.stdout
-        train_file.write_text('MHI2_ER_AU37x_P5089\n', encoding='utf-8')
-        r1_bad_train = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
-        assert r1_bad_train.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_train.stdout
-        r1_bad_inst = run_sh(sh_bin, installer, ['install', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
-        assert r1_bad_inst.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_inst.stdout
+        for alt_train in alt_trains:
+            train_file.write_text(f'{alt_train}\n', encoding='utf-8')
+            r1_alt = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
+            assert f'Firmware train lock : PASS ({alt_train}' in r1_alt.stdout
+            assert 'MHI2 WCP CHECK: PASS' in r1_alt.stdout
+        for bad_train in rejected_trains:
+            train_file.write_text(f'{bad_train}\n', encoding='utf-8')
+            r1_bad_train = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+            assert r1_bad_train.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_train.stdout
+            r1_bad_inst = run_sh(sh_bin, installer, ['install', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+            assert r1_bad_inst.returncode != 0 and 'firmware train lock failed (status=no' in r1_bad_inst.stdout
         train_file.unlink()
         r1_miss_train = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
         assert r1_miss_train.returncode != 0 and 'firmware train lock failed (status=missing' in r1_miss_train.stdout
-        train_file.write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        train_file.write_text(f'{primary_train}\n', encoding='utf-8')
+        # Wrong stock binary (e.g. 053PROD ELF under K0730 train) must be rejected by SHA-1 lock
+        bt_live = root / 'mnt/app/eso/bin/apps/btstack'
+        bt_orig_bytes = bt_live.read_bytes()
+        bt_live.write_bytes(bt_orig_bytes[:-1] + bytes([bt_orig_bytes[-1] ^ 0xff]))
+        r1_bad_elf = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+        assert r1_bad_elf.returncode != 0 and 'MHI2 WCP CHECK: PASS' not in r1_bad_elf.stdout
+        r1_bad_elf_inst = run_sh(sh_bin, installer, ['install', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
+        assert r1_bad_elf_inst.returncode != 0 and 'MHI2 WCP INSTALL: PASS' not in r1_bad_elf_inst.stdout
+        diag_logs = sorted((sd / 'MHI2_WCP_DIAG').glob('wcp-installer-*.log'))
+        assert diag_logs and 'neither stock' in diag_logs[-1].read_text(encoding='utf-8')
+        bt_live.write_bytes(bt_orig_bytes)
         assert tree_snapshot(root) == baseline_snap
 
         # 2. INSTALL (fresh, simulating QNX 6.5 mount output omitting "(ro)" while /mnt/app is RO)
+        #    Also verifies read-only fallback import from legacy sd/P0916_WCP_PAIR without modifying it
+        legacy_pair_before = tree_snapshot(sd / 'P0916_WCP_PAIR')
         qnx_ro_env = {'WCP_TEST_QNX_OMIT_RO': '1', 'WCP_TEST_SIM_RO': '1'}
         r2 = run_sh(
             sh_bin,
@@ -514,26 +577,28 @@ def run_integration_tests(sh_bin: str, app_image: Path):
             mock_bin,
             extra_env={**qnx_ro_env, 'WCP_TEST_NO_PATCH_CACHE': '1'},
         )
-        assert 'P0916 INSTALL: PASS' in r2.stdout
+        assert 'MHI2 WCP INSTALL: PASS' in r2.stdout
         assert r2.stdout.count(notice) == 1
-        assert r2.stdout.count('P0916 PATCH:') == 3
-        verify_installed(root, pkg)
-        print('PASS: fresh P0916 install, all three ARM outputs byte-identical.', flush=True)
+        assert r2.stdout.count('MHI2 WCP PATCH:') == 3
+        verify_installed(root, pkg, profile=profile)
+        print(f'PASS: fresh {profile} install, all three ARM outputs byte-identical.', flush=True)
         assert 'Mount /mnt/app : remounted rw (initial=ro)' in r2.stdout
         assert 'Mount /mnt/app : restored ro' in r2.stdout
         mock_cmds = (root / '.mock_cmds.log').read_text(encoding='utf-8')
         assert 'mount -uw /mnt/app' in mock_cmds and 'mount -ur /mnt/app' in mock_cmds
         assert (root / '.mock_app_mode').read_text(encoding='utf-8').strip() == 'ro'
         assert sha1_of(root / 'mnt/app/eso/hmi/lsd/jars/coverart_hook.jar') == cover_sha_before
-        for name, expected in STOCK_HASHES.items():
+        for name, expected in stock_hashes.items():
             assert sha1_of(root / 'mnt/app/eso/bin/apps' / f'{name}.orig') == expected
-            assert sha1_of(sd / 'P0916_WCP_BACKUP/stock' / name) == expected
+            assert sha1_of(sd / 'MHI2_WCP_BACKUP/stock' / name) == expected
             assert sha1_of(root / 'mnt/app/eso/bin/apps' / name) == sha1_of(pkg / 'wrappers' / f'{name}.wrapper.sh')
-        assert (root / 'mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd').is_file()
+        assert (root / 'mnt/app/eso/hmi/engdefs/y_mhi2_wcp.esd').is_file()
+        assert not (root / 'mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd').exists()
         assert not (root / 'mnt/app/eso/hmi/engdefs/z_p0916_wcp.esd').exists()
-        assert (root / 'mnt/ota/p0916_wcp/pair/identity.v1').read_bytes() == b'DUMMY_ID_V1'
-        assert (root / 'mnt/ota/p0916_wcp/pair/peer-0123456789abcdef').read_bytes() == b'DUMMY_PEER_BLOB'
-        assert (root / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').read_text(encoding='utf-8').strip() == 'DummyPass1234'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/identity.v1').read_bytes() == b'DUMMY_ID_V1'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/peer-0123456789abcdef').read_bytes() == b'DUMMY_PEER_BLOB'
+        assert (root / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').read_text(encoding='utf-8').strip() == 'DummyPass1234'
+        assert tree_snapshot(sd / 'P0916_WCP_PAIR') == legacy_pair_before
 
         # 3. STATUS
         r3 = run_sh(sh_bin, installer, ['status', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
@@ -542,8 +607,8 @@ def run_integration_tests(sh_bin: str, app_image: Path):
 
         # 4. In-place upgrade preserves .orig & pair/
         pkg_v2 = td_path / 'pkg_v2'
-        build_pkg(pkg_v2, payload_tag=b'V2')
-        (root / 'mnt/ota/p0916_wcp/pair/peer-live9999').write_bytes(b'LIVE_PAIR_DATA')
+        build_pkg(pkg_v2, payload_tag=b'V2', profile=profile)
+        (root / 'mnt/ota/mhi2_wcp/pair/peer-live9999').write_bytes(b'LIVE_PAIR_DATA')
         r4 = run_sh(
             sh_bin,
             pkg_v2 / 'wcp_installer.sh',
@@ -553,16 +618,16 @@ def run_integration_tests(sh_bin: str, app_image: Path):
             extra_env={'WCP_TEST_NO_PATCH_CACHE': '1'},
         )
         assert 'Mode          : in-place upgrade' in r4.stdout
-        assert 'P0916 INSTALL: PASS' in r4.stdout
-        verify_installed(root, pkg_v2)
-        assert (root / 'mnt/app/p0916_wcp/wcp_prep_ram.sh').read_bytes().endswith(b'# fixture V2\n')
-        for name, expected in STOCK_HASHES.items():
+        assert 'MHI2 WCP INSTALL: PASS' in r4.stdout
+        verify_installed(root, pkg_v2, profile=profile)
+        assert (root / 'mnt/app/mhi2_wcp/wcp_prep_ram.sh').read_bytes().endswith(b'# fixture V2\n')
+        for name, expected in stock_hashes.items():
             assert sha1_of(root / 'mnt/app/eso/bin/apps' / f'{name}.orig') == expected
-        assert (root / 'mnt/ota/p0916_wcp/pair/peer-live9999').read_bytes() == b'LIVE_PAIR_DATA'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/peer-live9999').read_bytes() == b'LIVE_PAIR_DATA'
         print('PASS: upgrade rebuilt from .orig with live pairing preserved.', flush=True)
 
         # 5. GEM scripts end-to-end (status, disable, enable, export_logs, clear_pair)
-        gem_dir = root / 'mnt/app/p0916_wcp/gem'
+        gem_dir = root / 'mnt/app/mhi2_wcp/gem'
         g_st = run_sh(sh_bin, gem_dir / 'status.sh', [], root, mock_bin)
         assert 'Running:' in g_st.stdout and '[DONE]' in g_st.stdout and 'Press BACK' in g_st.stdout
         assert 'Config switch : enabled' in g_st.stdout
@@ -581,12 +646,12 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         assert 'Running:' in g_dis.stdout and '[DONE]' in g_dis.stdout and 'Press BACK' in g_dis.stdout
         assert 'DISABLED' in g_dis.stdout
         assert 'All wrappers (including Anti-SIM popup patch) fall back to stock.' in g_dis.stdout
-        assert (root / 'mnt/ota/p0916_wcp/disabled').is_file()
+        assert (root / 'mnt/ota/mhi2_wcp/disabled').is_file()
 
         g_en = run_sh(sh_bin, gem_dir / 'enable.sh', [], root, mock_bin)
         assert 'Running:' in g_en.stdout and '[DONE]' in g_en.stdout and 'Press BACK' in g_en.stdout
         assert 'ENABLED' in g_en.stdout
-        assert not (root / 'mnt/ota/p0916_wcp/disabled').exists()
+        assert not (root / 'mnt/ota/mhi2_wcp/disabled').exists()
 
         # Stage logs and test export_logs.sh + diag.txt
         ram = root / 'ramdisk/p0916-btstack-trial'
@@ -603,7 +668,7 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         g_exp = run_sh(sh_bin, gem_dir / 'export_logs.sh', [], root, mock_bin)
         assert 'Running:' in g_exp.stdout and '[DONE]' in g_exp.stdout and 'press back' in g_exp.stdout.lower()
         assert 'export-01' in g_exp.stdout
-        exported = sd / 'P0916_WCP_LOGS/export-01'
+        exported = sd / 'MHI2_WCP_LOGS/export-01'
         assert (exported / 'certprep.log').read_bytes() == cert_status
         for path in exported.rglob('*'):
             assert path.is_file() and path.name not in protected
@@ -613,22 +678,69 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         for name in (*protected, 'certprep.log'):
             (ram / name).unlink()
         print('PASS: GEM exported certprep status without private files or contents.', flush=True)
-        assert (sd / 'P0916_WCP_LOGS/export-01/wcp-live.log').read_text(encoding='utf-8') == 'LIVE_OK\n'
-        diag_txt = (sd / 'P0916_WCP_LOGS/export-01/diag.txt').read_text(encoding='utf-8')
+        assert (sd / 'MHI2_WCP_LOGS/export-01/wcp-live.log').read_text(encoding='utf-8') == 'LIVE_OK\n'
+        diag_txt = (sd / 'MHI2_WCP_LOGS/export-01/diag.txt').read_text(encoding='utf-8')
         assert '[Wi-Fi & PF]' in diag_txt
         assert '[Forensics & Sloginfo]' in diag_txt
         assert 'btstack.orig' in diag_txt
         assert 'btstack started ok' in diag_txt
         assert '11:22:33:44:55:66' not in diag_txt
+        # Scheme A: baseline recorded on install; default export does NOT create MHI2_WCP_CORES
+        core_base_txt = (root / 'mnt/ota/mhi2_wcp/core_baseline.txt').read_text(encoding='utf-8').splitlines()
+        assert 'btstack.old.core.gz' in core_base_txt and '01/dio_manager.old.core' in core_base_txt
+        assert not (sd / 'MHI2_WCP_CORES').exists()
+        # Scheme A opt-in trigger + sanitized hooks.log export
+        (root / 'mnt/ota/system/core/btstack.new.core.gz').write_bytes(b'NEW_BT_CORE')
+        (root / 'mnt/ota/system/core/unrelated_app.core.gz').write_bytes(b'UNRELATED_CORE')
+        (root / 'mnt/ota/system/core/02').mkdir(parents=True, exist_ok=True)
+        (root / 'mnt/ota/system/core/02/dio_manager.new.core.gz').write_bytes(b'NEW_DIO_CORE')
+        (root / 'mnt/ota/system/core/02/nav_app.core.gz').write_bytes(b'NAV_CORE')
+        (ram / 'hooks.log').write_text(
+            'hook_ok event=boot\nhook mac 11:22:33:44:55:66\nhook ssid=MySecretNet\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (sd / 'MHI2_WCP_GRAB_CORES.TXT').write_text('\n', encoding='utf-8')
+        g_exp_core = run_sh(sh_bin, gem_dir / 'export_logs.sh', [], root, mock_bin)
+        assert 'Result : Core grab ->' in g_exp_core.stdout
+        assert 'Core grab: copied=2 (trigger removed)' in g_exp_core.stdout
+        for cg_line in g_exp_core.stdout.splitlines():
+            if cg_line.startswith('Core grab:'):
+                assert len(cg_line) <= 64, f'Core grab line too wide: {cg_line!r}'
+        assert not (sd / 'MHI2_WCP_GRAB_CORES.TXT').exists()
+        exported2 = sd / 'MHI2_WCP_LOGS/export-02'
+        hooks_exp = (exported2 / 'hooks.log').read_text(encoding='utf-8')
+        assert 'hook_ok event=boot' in hooks_exp
+        assert '11:22:33:44:55:66' not in hooks_exp and 'MySecretNet' not in hooks_exp
+        assert not any('core' in p.name for p in exported2.rglob('*'))
+        grab1 = sd / 'MHI2_WCP_CORES/grab-01'
+        assert (grab1 / 'btstack.new.core.gz').read_bytes() == b'NEW_BT_CORE'
+        assert (grab1 / '02/dio_manager.new.core.gz').read_bytes() == b'NEW_DIO_CORE'
+        assert (grab1 / 'DO_NOT_UPLOAD_PUBLICLY.txt').is_file()
+        assert not (grab1 / 'btstack.old.core.gz').exists()
+        assert not (grab1 / '01/dio_manager.old.core').exists()
+        assert not (grab1 / 'unrelated_app.core.gz').exists()
+        assert not (grab1 / '02/nav_app.core.gz').exists()
+        # Legacy trigger name P0916_WCP_GRAB_CORES.TXT also works
+        (sd / 'P0916_WCP_GRAB_CORES.TXT').write_text('\n', encoding='utf-8')
+        g_exp_leg = run_sh(sh_bin, gem_dir / 'export_logs.sh', [], root, mock_bin)
+        assert 'grab-02' in g_exp_leg.stdout and not (sd / 'P0916_WCP_GRAB_CORES.TXT').exists()
+        assert (sd / 'MHI2_WCP_CORES/grab-02/DO_NOT_UPLOAD_PUBLICLY.txt').is_file()
+        # Clean synthetic new cores & hooks.log before RESTORE baseline comparison
+        (root / 'mnt/ota/system/core/btstack.new.core.gz').unlink()
+        (root / 'mnt/ota/system/core/unrelated_app.core.gz').unlink()
+        shutil.rmtree(root / 'mnt/ota/system/core/02')
+        (ram / 'hooks.log').unlink()
+        print('PASS: Scheme A opt-in allowlisted core grab and sanitized hooks.log export verified.', flush=True)
 
-        # 5b. Emergency DUMP action (zero flash write, sanitized runtime logs + P0916_WCP_DUMP.TXT bypass)
-        (root / 'mnt/ota/p0916_wcp/pair/last_bt_peer.bin').write_bytes(bytes.fromhex('112233445566'))
+        # 5b. Emergency DUMP action (zero flash write, sanitized runtime logs + MHI2/P0916_WCP_DUMP.TXT bypass)
+        (root / 'mnt/ota/mhi2_wcp/pair/last_bt_peer.bin').write_bytes(bytes.fromhex('112233445566'))
         (root / 'ramdisk/p0916-btstack-trial').mkdir(parents=True, exist_ok=True)
         (root / 'ramdisk/p0916-btstack-trial/last_bt_peer.bin').write_bytes(bytes.fromhex('112233445566'))
         (root / 'ramdisk/p0916-btstack-trial/auth_peer_name.txt').write_text('SecretPhoneName\n', encoding='utf-8', newline='\n')
         r_dump = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['dump', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
-        assert 'P0916 DUMP DONE: P0916_DIAG/wcp-ram-dump-01.txt' in r_dump.stdout
-        dump_txt = (sd / 'P0916_DIAG/wcp-ram-dump-01.txt').read_text(encoding='utf-8')
+        assert 'MHI2 WCP DUMP DONE: MHI2_WCP_DIAG/wcp-ram-dump-01.txt' in r_dump.stdout
+        dump_txt = (sd / 'MHI2_WCP_DIAG/wcp-ram-dump-01.txt').read_text(encoding='utf-8')
         assert 'btstack.orig' in dump_txt
         assert 'last_bt_peer=present size=6' in dump_txt
         assert 'ram_peer_name=present size=16' in dump_txt
@@ -639,30 +751,34 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         assert 'btstack started ok' in dump_txt
         for secret in ('DummyPass1234', '001122334455', '11111111-2222-4333-8444-555555555555', '11:22:33:44:55:66', 'SecretPhoneName'):
             assert secret not in dump_txt, f'Secret leaked in dump output: {secret}'
-        # Also test custom.sh P0916_WCP_DUMP.TXT override
+        # Also test custom.sh MHI2_WCP_DUMP.TXT and legacy P0916_WCP_DUMP.TXT overrides
         sd_mod = sd / 'mod'
-        sd_pkg = sd_mod / 'wcp_p0916'
+        sd_pkg = sd_mod / 'mhi2_wcp'
         shutil.copytree(pkg_v2, sd_pkg, dirs_exist_ok=True)
         shutil.copyfile(PKG_SRC / 'custom.sh', sd_mod / 'custom.sh')
-        (sd / 'P0916_WCP_DUMP.TXT').write_text('\n', encoding='utf-8')
+        (sd / 'MHI2_WCP_DUMP.TXT').write_text('\n', encoding='utf-8')
         r_cust_dump = run_sh(sh_bin, sd_mod / 'custom.sh', [], root, mock_bin)
-        assert 'P0916 DUMP DONE: P0916_DIAG/wcp-ram-dump-02.txt' in r_cust_dump.stdout
+        assert 'MHI2 WCP DUMP DONE: MHI2_WCP_DIAG/wcp-ram-dump-02.txt' in r_cust_dump.stdout
+        (sd / 'MHI2_WCP_DUMP.TXT').unlink()
+        (sd / 'P0916_WCP_DUMP.TXT').write_text('\n', encoding='utf-8')
+        r_cust_dump_leg = run_sh(sh_bin, sd_mod / 'custom.sh', [], root, mock_bin)
+        assert 'MHI2 WCP DUMP DONE: MHI2_WCP_DIAG/wcp-ram-dump-03.txt' in r_cust_dump_leg.stdout
         (sd / 'P0916_WCP_DUMP.TXT').unlink()
 
         g_clr = run_sh(sh_bin, gem_dir / 'clear_pair.sh', [], root, mock_bin)
         assert 'Running:' in g_clr.stdout and '[DONE]' in g_clr.stdout and 'Press BACK' in g_clr.stdout
         assert 'Pairing data cleared' in g_clr.stdout
-        assert (sd / 'P0916_WCP_PAIR_BAK/bak-01/pairing_id.txt').is_file()
-        assert (sd / 'P0916_WCP_PAIR_BAK/bak-01/last_bt_peer.bin').read_bytes() == bytes.fromhex('112233445566')
-        assert not (root / 'mnt/ota/p0916_wcp/pair/pairing_id.txt').exists()
-        assert not (root / 'mnt/ota/p0916_wcp/pair/last_bt_peer.bin').exists()
+        assert (sd / 'MHI2_WCP_PAIR_BAK/bak-01/pairing_id.txt').is_file()
+        assert (sd / 'MHI2_WCP_PAIR_BAK/bak-01/last_bt_peer.bin').read_bytes() == bytes.fromhex('112233445566')
+        assert not (root / 'mnt/ota/mhi2_wcp/pair/pairing_id.txt').exists()
+        assert not (root / 'mnt/ota/mhi2_wcp/pair/last_bt_peer.bin').exists()
         assert not (root / 'ramdisk/p0916-btstack-trial/last_bt_peer.bin').exists()
         assert not (root / 'ramdisk/p0916-btstack-trial/auth_peer_name.txt').exists()
-        assert not list((root / 'mnt/ota/p0916_wcp/pair').glob('peer-*'))
+        assert not list((root / 'mnt/ota/mhi2_wcp/pair').glob('peer-*'))
 
         # 6. RESTORE (strict reverse-order 100% clean uninstall under QNX RO mount) -> CHECK
         r6 = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
-        assert 'P0916 RESTORE: PASS' in r6.stdout
+        assert 'MHI2 WCP RESTORE: PASS' in r6.stdout
         assert 'Mount /mnt/app : remounted rw (initial=ro)' in r6.stdout
         assert 'Mount /mnt/app : restored ro' in r6.stdout
         assert (root / '.mock_app_mode').read_text(encoding='utf-8').strip() == 'ro'
@@ -670,15 +786,112 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         r6_chk = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['check', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
         assert 'Install state : stock' in r6_chk.stdout
 
-        # 6b. P1003 full INSTALL -> RESTORE cycle with identical stock ELF hashes
-        train_file.write_text('MHI2_CN_AU37x_P1003\n', encoding='utf-8')
-        r6_p1003_inst = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
-        assert 'Firmware train lock : PASS (MHI2_CN_AU37x_P1003' in r6_p1003_inst.stdout
-        assert 'P0916 INSTALL: PASS' in r6_p1003_inst.stdout
-        verify_installed(root, pkg_v2)
-        r6_p1003_rest = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
-        assert 'P0916 RESTORE: PASS' in r6_p1003_rest.stdout
-        train_file.write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        # 6b. Alternate allowed train (e.g. P1003 on P0916 profile) full INSTALL -> RESTORE cycle
+        for alt_train in alt_trains:
+            train_file.write_text(f'{alt_train}\n', encoding='utf-8')
+            r6_alt_inst = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+            assert f'Firmware train lock : PASS ({alt_train}' in r6_alt_inst.stdout
+            assert 'MHI2 WCP INSTALL: PASS' in r6_alt_inst.stdout
+            verify_installed(root, pkg_v2, profile=profile)
+            r6_alt_rest = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+            assert 'MHI2 WCP RESTORE: PASS' in r6_alt_rest.stdout
+            train_file.write_text(f'{primary_train}\n', encoding='utf-8')
+            assert tree_snapshot(root) == baseline_snap
+
+        # 6c. Commit 2 migration matrix: beta.2 legacy layout -> rollback preserves legacy -> lossless INSTALL -> dual-path RESTORE
+        for name, data in stock_bins.items():
+            (root / 'mnt/app/eso/bin/apps' / f'{name}.orig').write_bytes(data)
+            (root / 'mnt/app/eso/bin/apps' / f'{name}.orig').chmod(0o755)
+            w_p = root / 'mnt/app/eso/bin/apps' / name
+            w_p.write_text(f'#!/bin/sh\n# beta2-legacy-wrapper-{name}\nexec "$0.orig" "$@"\n', encoding='utf-8', newline='\n')
+            w_p.chmod(0o755)
+        for rel in ('mnt/app/p0916_wcp/bin', 'mnt/app/p0916_wcp/gem', 'mnt/ota/p0916_wcp/pair', 'mnt/ota/p0916_wcp/conf'):
+            (root / rel).mkdir(parents=True, exist_ok=True)
+        (root / 'mnt/app/p0916_wcp/wcp_daemon.sh').write_text('#!/bin/sh\n# beta2-daemon\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/ota/p0916_wcp/pair/pairing_id.txt').write_text('22222222-3333-4444-8555-666666666666\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/ota/p0916_wcp/pair/identity.v1').write_bytes(b'BETA2_LIVE_IDENTITY')
+        (root / 'mnt/ota/p0916_wcp/pair/PEER-BETA2AABBCCDD').write_bytes(b'BETA2_LIVE_PEER')
+        (root / 'mnt/ota/p0916_wcp/pair/last_bt_peer.bin').write_bytes(bytes.fromhex('aabbccddeeff'))
+        (root / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').write_text('Beta2WifiPass!\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/ota/p0916_wcp/disabled').write_text('disabled_by_gem\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd').write_text('screen =>P0916_WCP<= main\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/app/eso/hmi/engdefs/z_p0916_wcp.esd').write_text('screen =>P0916_WCP<= main\n', encoding='utf-8', newline='\n')
+        beta2_snap = tree_snapshot(root)
+
+        # 6c-1: Fault injection during beta.2 -> mhi2_wcp migration rolls back byte-for-byte preserving beta.2
+        for mig_fail in ('stage_payload', 'prev_wrap', 'esd', 'wrap_si', 'ota_migrate'):
+            r_mig_fail = run_sh(
+                sh_bin,
+                pkg_v2 / 'wcp_installer.sh',
+                ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()],
+                root,
+                mock_bin,
+                extra_env={**qnx_ro_env, 'WCP_TEST_FAIL_AT': mig_fail},
+                check=False,
+            )
+            assert r_mig_fail.returncode != 0
+            assert 'MHI2 WCP ROLLBACK: completed.' in r_mig_fail.stdout, r_mig_fail.stdout
+            assert (root / '.mock_app_mode').read_text(encoding='utf-8').strip() == 'ro'
+            assert tree_snapshot(root) == beta2_snap, f'Migration rollback at {mig_fail} did not preserve exact beta.2 layout!'
+
+        # 6c-2: Successful beta.2 -> mhi2_wcp lossless migration
+        r_mig_ok = run_sh(
+            sh_bin,
+            pkg_v2 / 'wcp_installer.sh',
+            ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()],
+            root,
+            mock_bin,
+            extra_env=qnx_ro_env,
+        )
+        assert 'MHI2 WCP INSTALL: PASS' in r_mig_ok.stdout
+        assert 'Migrated legacy OTA data (/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp)' in r_mig_ok.stdout
+        verify_installed(root, pkg_v2, profile=profile)
+        assert (root / 'mnt/ota/mhi2_wcp/pair/pairing_id.txt').read_text(encoding='utf-8').strip() == '22222222-3333-4444-8555-666666666666'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/identity.v1').read_bytes() == b'BETA2_LIVE_IDENTITY'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/peer-beta2aabbccdd').read_bytes() == b'BETA2_LIVE_PEER'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/last_bt_peer.bin').read_bytes() == bytes.fromhex('aabbccddeeff')
+        assert (root / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').read_text(encoding='utf-8').strip() == 'Beta2WifiPass!'
+        assert (root / 'mnt/ota/mhi2_wcp/disabled').read_text(encoding='utf-8').strip() == 'disabled_by_gem'
+        assert (root / 'mnt/app/eso/hmi/engdefs/y_mhi2_wcp.esd').is_file()
+        assert not (root / 'mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd').exists()
+        assert not (root / 'mnt/app/eso/hmi/engdefs/z_p0916_wcp.esd').exists()
+        assert not (root / 'mnt/app/p0916_wcp').exists()
+        assert not (root / 'mnt/ota/p0916_wcp').exists()
+        print('PASS: beta.2 -> mhi2_wcp lossless migration and rollback matrix verified.', flush=True)
+
+        # 6c-3: Dual-path RESTORE cleans both new & legacy dirs + all 3 ESDs and supports legacy SD stock backup
+        (root / 'mnt/app/p0916_wcp').mkdir(parents=True, exist_ok=True)
+        (root / 'mnt/ota/p0916_wcp').mkdir(parents=True, exist_ok=True)
+        (root / 'mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd').write_text('legacy y\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/app/eso/hmi/engdefs/z_p0916_wcp.esd').write_text('legacy z\n', encoding='utf-8', newline='\n')
+        (root / 'mnt/app/eso/bin/apps/btstack.orig').unlink()
+        shutil.rmtree(sd / 'MHI2_WCP_BACKUP', ignore_errors=True)
+        (sd / 'P0916_WCP_BACKUP/stock').mkdir(parents=True, exist_ok=True)
+        (sd / 'P0916_WCP_BACKUP/stock/btstack').write_bytes(stock_bins['btstack'])
+        r_dual_rest = run_sh(
+            sh_bin,
+            pkg_v2 / 'wcp_installer.sh',
+            ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()],
+            root,
+            mock_bin,
+            extra_env=qnx_ro_env,
+        )
+        assert 'MHI2 WCP RESTORE: PASS' in r_dual_rest.stdout
+        assert tree_snapshot(root) == baseline_snap, 'Dual-path RESTORE did not restore exact stock baseline!'
+        shutil.rmtree(sd / 'P0916_WCP_BACKUP', ignore_errors=True)
+
+        # 6c-4: New SD MHI2_WCP_PAIR takes precedence over legacy P0916_WCP_PAIR (while leaving P0916_WCP_PAIR untouched)
+        (sd / 'MHI2_WCP_PAIR').mkdir(parents=True, exist_ok=True)
+        (sd / 'MHI2_WCP_PAIR/pairing_id.txt').write_text('99999999-8888-4777-8666-555555555555\n', encoding='utf-8', newline='\n')
+        (sd / 'MHI2_WCP_PAIR/identity.v1').write_bytes(b'NEW_MHI2_ID')
+        r_pref = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+        assert 'MHI2 WCP INSTALL: PASS' in r_pref.stdout
+        assert (root / 'mnt/ota/mhi2_wcp/pair/pairing_id.txt').read_text(encoding='utf-8').strip() == '99999999-8888-4777-8666-555555555555'
+        assert (root / 'mnt/ota/mhi2_wcp/pair/identity.v1').read_bytes() == b'NEW_MHI2_ID'
+        assert tree_snapshot(sd / 'P0916_WCP_PAIR') == legacy_pair_before
+        shutil.rmtree(sd / 'MHI2_WCP_PAIR', ignore_errors=True)
+        r_pref_rest = run_sh(sh_bin, pkg_v2 / 'wcp_installer.sh', ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
+        assert 'MHI2 WCP RESTORE: PASS' in r_pref_rest.stdout
         assert tree_snapshot(root) == baseline_snap
 
         # 7. Interrupted install fault injection -> automatic trap rollback to exact baseline
@@ -692,14 +905,14 @@ def run_integration_tests(sh_bin: str, app_image: Path):
             check=False,
         )
         assert r7.returncode != 0
-        assert 'P0916 ROLLBACK: completed.' in r7.stdout
+        assert 'MHI2 WCP ROLLBACK: completed.' in r7.stdout
         assert (root / '.mock_app_mode').read_text(encoding='utf-8').strip() == 'ro'
         assert tree_snapshot(root) == baseline_snap, 'Tree after rollback differs from stock baseline!'
         check_patch_failure(sh_bin, pkg, root, sd, mock_bin, 'exit')
 
-        # 7b: Strict manifest verification rejects missing manifest, missing entry, and SHA-1 mismatch
+        # 7b (Issue #16): Strict manifest verification rejects missing manifest, missing entry, and SHA-1 mismatch
         pkg_bad_m = td_path / 'pkg_bad_manifest'
-        build_pkg(pkg_bad_m, payload_tag=b'V1')
+        build_pkg(pkg_bad_m, payload_tag=b'V1', profile=profile)
         manifest_orig = (pkg_bad_m / 'manifest.txt').read_text(encoding='utf-8')
         # (a) Missing manifest.txt
         (pkg_bad_m / 'manifest.txt').unlink()
@@ -718,22 +931,22 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         r16c = run_sh(sh_bin, pkg_bad_m / 'wcp_installer.sh', ['check', '--pkg-dir', pkg_bad_m.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, check=False)
         assert r16c.returncode != 0 and 'manifest SHA-1 mismatch' in r16c.stdout
 
-        # 7c: Full in-place upgrade rollback restores wrappers, ESD, payloads & scripts byte-for-byte
+        # 7c (Issue #02): Full in-place upgrade rollback restores wrappers, ESD, payloads & scripts byte-for-byte
         r7c_inst = run_sh(sh_bin, installer, ['install', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
-        assert 'P0916 INSTALL: PASS' in r7c_inst.stdout
+        assert 'MHI2 WCP INSTALL: PASS' in r7c_inst.stdout
         v1_snap = tree_snapshot(root)
         check_patch_failure(sh_bin, pkg_v2, root, sd, mock_bin, 'bad-output')
         pkg_v2_mut = td_path / 'pkg_v2_mut'
-        build_pkg(pkg_v2_mut, payload_tag=b'V2_MUT')
+        build_pkg(pkg_v2_mut, payload_tag=b'V2_MUT', profile=profile)
         (pkg_v2_mut / 'wrappers/connectionmanager.wrapper.sh').write_text(
             (pkg / 'wrappers/connectionmanager.wrapper.sh').read_text(encoding='utf-8') + '# v2-wrapper\n',
             encoding='utf-8', newline='\n',
         )
-        (pkg_v2_mut / 'gem/y_p0916_wcp.esd').write_text(
-            (pkg / 'gem/y_p0916_wcp.esd').read_text(encoding='utf-8') + '# v2-esd\n',
+        (pkg_v2_mut / 'gem/y_mhi2_wcp.esd').write_text(
+            (pkg / 'gem/y_mhi2_wcp.esd').read_text(encoding='utf-8') + '# v2-esd\n',
             encoding='utf-8', newline='\n',
         )
-        refresh_test_manifest(pkg_v2_mut)
+        refresh_test_manifest(pkg_v2_mut, profile=profile)
         for fail_at in ('prev_wrap', 'esd', 'wrap_si', 'wrap_cm'):
             r7c_fail = run_sh(
                 sh_bin,
@@ -745,7 +958,7 @@ def run_integration_tests(sh_bin: str, app_image: Path):
                 check=False,
             )
             assert r7c_fail.returncode != 0
-            assert 'P0916 ROLLBACK: completed.' in r7c_fail.stdout
+            assert 'MHI2 WCP ROLLBACK: completed.' in r7c_fail.stdout
             assert (root / '.mock_app_mode').read_text(encoding='utf-8').strip() == 'ro'
             assert tree_snapshot(root) == v1_snap, f'Upgrade rollback at {fail_at} did not restore exact v1 snapshot!'
         r7c_rb_fail = run_sh(
@@ -758,9 +971,9 @@ def run_integration_tests(sh_bin: str, app_image: Path):
             check=False,
         )
         assert r7c_rb_fail.returncode != 0
-        assert 'P0916 ROLLBACK: INCOMPLETE' in r7c_rb_fail.stdout
-        assert 'P0916 ROLLBACK: completed.' not in r7c_rb_fail.stdout
-        assert (root / 'mnt/app/p0916_wcp/.prev').is_dir()
+        assert 'MHI2 WCP ROLLBACK: INCOMPLETE' in r7c_rb_fail.stdout
+        assert 'MHI2 WCP ROLLBACK: completed.' not in r7c_rb_fail.stdout
+        assert (root / 'mnt/app/mhi2_wcp/.prev').is_dir()
         stranded = tree_snapshot(root)
         refused_chk = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()],
                              root, mock_bin, check=False)
@@ -771,10 +984,10 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         assert refused.returncode != 0 and 'previous rollback snapshot exists' in refused.stdout
         assert tree_snapshot(root) == stranded
         r7c_rest = run_sh(sh_bin, installer, ['restore', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin, extra_env=qnx_ro_env)
-        assert 'P0916 RESTORE: PASS' in r7c_rest.stdout
+        assert 'MHI2 WCP RESTORE: PASS' in r7c_rest.stdout
         assert tree_snapshot(root) == baseline_snap
 
-        # 7d: stage_wcp_installer.py refuses unrecognized non-empty / protected dirs without deleting files
+        # 7d (Issue #01): stage_wcp_installer.py refuses unrecognized non-empty / protected dirs without deleting files
         unrecognized = td_path / 'random_user_dir'
         unrecognized.mkdir()
         (unrecognized / 'keep.txt').write_text('do not delete\n', encoding='utf-8')
@@ -784,17 +997,21 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         except ValueError:
             pass
         assert (unrecognized / 'keep.txt').read_text(encoding='utf-8') == 'do not delete\n'
-        for prot in (REPO_ROOT, REPO_ROOT.parent, td_path / 'P0916_WCP_PAIR', td_path / 'P0916_WCP_BACKUP'):
+        for prot in (
+            REPO_ROOT, REPO_ROOT.parent,
+            td_path / 'P0916_WCP_PAIR', td_path / 'P0916_WCP_BACKUP', td_path / 'P0916_WCP_LOGS', td_path / 'P0916_DIAG',
+            td_path / 'MHI2_WCP_PAIR', td_path / 'MHI2_WCP_BACKUP', td_path / 'MHI2_WCP_LOGS', td_path / 'MHI2_WCP_DIAG', td_path / 'MHI2_WCP_CORES',
+        ):
             try:
                 stager.validate_safe_out_dir(prot)
                 raise AssertionError(f'Expected ValueError for protected dir {prot}')
             except ValueError:
                 pass
         # Empty dir and recognized bundle dir must succeed
-        recognized_dir = td_path / 'wcp_p0916_stage_ok'
+        recognized_dir = td_path / 'mhi2_wcp_stage_ok'
         recognized_dir.mkdir()
         stager.validate_safe_out_dir(recognized_dir)
-        (recognized_dir / stager.BUNDLE_MARKER).write_text('p0916_wcp_bundle\n', encoding='utf-8')
+        (recognized_dir / stager.BUNDLE_MARKER).write_text('mhi2_wcp_bundle\n', encoding='utf-8')
         (recognized_dir / 'manifest.txt').write_text('dummy\n', encoding='utf-8')
         stager.validate_safe_out_dir(recognized_dir)
 
@@ -802,10 +1019,10 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         wroot = td_path / 'wrap_root'
         for rel in (
             'mnt/app/eso/bin/apps',
-            'mnt/app/p0916_wcp/bin',
-            'mnt/app/p0916_wcp/lib',
-            'mnt/app/p0916_wcp/conf',
-            'mnt/ota/p0916_wcp',
+            'mnt/app/mhi2_wcp/bin',
+            'mnt/app/mhi2_wcp/lib',
+            'mnt/app/mhi2_wcp/conf',
+            'mnt/ota/mhi2_wcp',
             'dev/ooc',
             'etc/eso/production',
             'ramdisk',
@@ -816,16 +1033,16 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         (wroot / 'etc/eso/production/dio_manager.json').write_text(
             '{"env":["MDNS_DIRECTLINK_IFACE=carplay0"]}\n', encoding='utf-8'
         )
-        (wroot / 'mnt/app/p0916_wcp/lib/libp0916_wcp_hook.so').write_bytes(b'HOOK_SO')
-        shutil.copyfile(PKG_SRC / 'runtime/wcp_prep_ram.sh', wroot / 'mnt/app/p0916_wcp/wcp_prep_ram.sh')
-        (wroot / 'mnt/app/p0916_wcp/wcp_prep_ram.sh').chmod(0o755)
+        (wroot / 'mnt/app/mhi2_wcp/lib/libp0916_wcp_hook.so').write_bytes(b'HOOK_SO')
+        shutil.copyfile(PKG_SRC / 'runtime/wcp_prep_ram.sh', wroot / 'mnt/app/mhi2_wcp/wcp_prep_ram.sh')
+        (wroot / 'mnt/app/mhi2_wcp/wcp_prep_ram.sh').chmod(0o755)
         for name in ('btstack', 'smartphone_integrator', 'connectionmanager'):
             shutil.copyfile(PKG_SRC / 'wrappers' / f'{name}.wrapper.sh', wroot / 'mnt/app/eso/bin/apps' / name)
             (wroot / 'mnt/app/eso/bin/apps' / name).chmod(0o755)
             orig_p = wroot / 'mnt/app/eso/bin/apps' / f'{name}.orig'
             orig_p.write_text(f'#!/bin/sh\necho "ORIG:{name}:$*"\n', encoding='utf-8')
             orig_p.chmod(0o755)
-            tgt_p = wroot / 'mnt/app/p0916_wcp/bin' / name
+            tgt_p = wroot / 'mnt/app/mhi2_wcp/bin' / name
             tgt_p.write_text(f'#!/bin/sh\necho "PATCHED:{name}:$*"\n', encoding='utf-8')
             tgt_p.chmod(0o755)
 
@@ -850,19 +1067,20 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         (wroot / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
 
         # Guardrail 2a: local disabled flag
-        (wroot / 'mnt/ota/p0916_wcp/disabled').write_text('1\n', encoding='utf-8')
+        (wroot / 'mnt/ota/mhi2_wcp/disabled').write_text('1\n', encoding='utf-8')
         w_dis = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
         assert w_dis.stdout.strip() == 'ORIG:connectionmanager:connectionmanager 0'
-        (wroot / 'mnt/ota/p0916_wcp/disabled').unlink()
+        (wroot / 'mnt/ota/mhi2_wcp/disabled').unlink()
 
-        # Guardrail 2b: external SD p0916_wcp_disable
-        (wroot / 'fs/sda0/p0916_wcp_disable').write_text('', encoding='utf-8')
-        w_sd = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/btstack', ['btstack', '1'], wroot, mock_bin, extra_env=wrap_env)
-        assert w_sd.stdout.strip() == 'ORIG:btstack:btstack 1'
-        (wroot / 'fs/sda0/p0916_wcp_disable').unlink()
+        # Guardrail 2b: external SD mhi2_wcp_disable and legacy p0916_wcp_disable
+        for dis_name in ('mhi2_wcp_disable', 'p0916_wcp_disable'):
+            (wroot / 'fs/sda0' / dis_name).write_text('', encoding='utf-8')
+            w_sd = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/btstack', ['btstack', '1'], wroot, mock_bin, extra_env=wrap_env)
+            assert w_sd.stdout.strip() == 'ORIG:btstack:btstack 1'
+            (wroot / 'fs/sda0' / dis_name).unlink()
 
         # Guardrail 3: missing payload degrades safely to .orig
-        (wroot / 'mnt/app/p0916_wcp/bin/connectionmanager').unlink()
+        (wroot / 'mnt/app/mhi2_wcp/bin/connectionmanager').unlink()
         w_miss = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
         assert w_miss.stdout.strip() == 'ORIG:connectionmanager:connectionmanager 0'
 
@@ -881,19 +1099,19 @@ def run_integration_tests(sh_bin: str, app_image: Path):
         # 9. wcp_daemon.sh dynamic Wi-Fi PSK via uaputl + silent fallback + failure + status.sh
         droot = td_path / 'daemon_root'
         for rel in (
-            'mnt/app/p0916_wcp/conf',
-            'mnt/app/p0916_wcp/gem',
-            'mnt/ota/p0916_wcp/pair',
-            'mnt/ota/p0916_wcp/conf',
+            'mnt/app/mhi2_wcp/conf',
+            'mnt/app/mhi2_wcp/gem',
+            'mnt/ota/mhi2_wcp/pair',
+            'mnt/ota/mhi2_wcp/conf',
             'etc',
             'ramdisk',
         ):
             (droot / rel).mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(PKG_SRC / 'runtime/wcp_daemon.sh', droot / 'mnt/app/p0916_wcp/wcp_daemon.sh')
-        (droot / 'mnt/app/p0916_wcp/wcp_daemon.sh').chmod(0o755)
-        shutil.copyfile(PKG_SRC / 'gem/status.sh', droot / 'mnt/app/p0916_wcp/gem/status.sh')
-        (droot / 'mnt/app/p0916_wcp/gem/status.sh').chmod(0o755)
-        (droot / 'mnt/ota/p0916_wcp/pair/pairing_id.txt').write_text('11111111-2222-4333-8444-555555555555\n', encoding='utf-8')
+        shutil.copyfile(PKG_SRC / 'runtime/wcp_daemon.sh', droot / 'mnt/app/mhi2_wcp/wcp_daemon.sh')
+        (droot / 'mnt/app/mhi2_wcp/wcp_daemon.sh').chmod(0o755)
+        shutil.copyfile(PKG_SRC / 'gem/status.sh', droot / 'mnt/app/mhi2_wcp/gem/status.sh')
+        (droot / 'mnt/app/mhi2_wcp/gem/status.sh').chmod(0o755)
+        (droot / 'mnt/ota/mhi2_wcp/pair/pairing_id.txt').write_text('11111111-2222-4333-8444-555555555555\n', encoding='utf-8')
         (droot / 'etc/pf.conf').write_text('block all\n', encoding='utf-8')
 
         dmock = td_path / 'dmock_bin'
@@ -903,7 +1121,13 @@ def run_integration_tests(sh_bin: str, app_image: Path):
 echo "uaputl $*" >> "$WCP_ROOT/.dmock_cmds.log"
 case "$*" in
   *"sys_cfg_bss_status"*)
-    if [ "${WCP_TEST_MOCK_BSS_OFF:-0}" = 1 ]; then
+    if [ -n "${WCP_TEST_MOCK_BSS_FLAG_FILE:-}" ]; then
+      if [ -f "$WCP_TEST_MOCK_BSS_FLAG_FILE" ]; then
+        echo "BSS status = Started"
+      else
+        echo "BSS status = Stopped"
+      fi
+    elif [ "${WCP_TEST_MOCK_BSS_OFF:-0}" = 1 ]; then
       echo "BSS status = Stopped"
     else
       echo "BSS status = Started"
@@ -951,8 +1175,8 @@ exit 0
             tp.chmod(0o755)
 
         dram = droot / 'ramdisk/p0916-btstack-trial'
-        daemon_sh = droot / 'mnt/app/p0916_wcp/wcp_daemon.sh'
-        status_sh = droot / 'mnt/app/p0916_wcp/gem/status.sh'
+        daemon_sh = droot / 'mnt/app/mhi2_wcp/wcp_daemon.sh'
+        status_sh = droot / 'mnt/app/mhi2_wcp/gem/status.sh'
         base_denv = {'WCP_SKIP_BOOT_STAGGER': '1', 'WCP_TEST_EXIT_AFTER_AP_SETUP': '1'}
 
         # 9a: dynamic uaputl PSK (no wifi_pass.txt on disk)
@@ -972,7 +1196,7 @@ exit 0
         # 9b: uaputl returns None -> silent fallback to wifi_pass.txt
         for f in ('wifi.once', 'wifi_psk.src', 'daemon.log'):
             (dram / f).unlink(missing_ok=True)
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
         run_sh(sh_bin, daemon_sh, [], droot, dmock, extra_env={**base_denv, 'WCP_TEST_MOCK_PSK_OUT': 'WPA passphrase = None'})
         wifi_once_9b = (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()
         assert len(wifi_once_9b) == 10
@@ -985,7 +1209,7 @@ exit 0
         assert 'Wi-Fi PSK src : file' in st_9b.stdout
 
         # 9c: both fail -> clean fail, no wifi.once or .tmp left behind
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').unlink()
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').unlink()
         for f in ('wifi.once', 'wifi_psk.src', 'daemon.log'):
             (dram / f).unlink(missing_ok=True)
         run_sh(sh_bin, daemon_sh, [], droot, dmock, extra_env={**base_denv, 'WCP_TEST_MOCK_PSK_OUT': 'ERR:Could not get WPA passphrase!'})
@@ -997,7 +1221,7 @@ exit 0
 
         # 9d: 64-char hex PMK from uaputl must be rejected and fall back to wifi_pass.txt
         pmk_64 = 'a' * 64
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
         for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log'):
             (dram / f).unlink(missing_ok=True)
         run_sh(sh_bin, daemon_sh, [], droot, dmock, extra_env={**base_denv, 'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}'})
@@ -1010,8 +1234,8 @@ exit 0
         assert pmk_64 not in dlog_9d and 'FallbackPass99' not in dlog_9d
 
         # 9e: SQLite+PBKDF2 verified helper succeeds with 64-char PMK and no wifi_pass.txt
-        (droot / 'mnt/app/p0916_wcp/bin').mkdir(parents=True, exist_ok=True)
-        mock_wcfg = droot / 'mnt/app/p0916_wcp/bin/wcp_wifi_cfg'
+        (droot / 'mnt/app/mhi2_wcp/bin').mkdir(parents=True, exist_ok=True)
+        mock_wcfg = droot / 'mnt/app/mhi2_wcp/bin/wcp_wifi_cfg'
         mock_wcfg.write_text(
             """#!/bin/sh
 diag_p=
@@ -1032,8 +1256,16 @@ if [ "$gen_uuid" = 1 ]; then
   echo "${WCP_TEST_MOCK_GEN_UUID_VAL:-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee}"
   exit 0
 fi
-if [ "${WCP_TEST_MOCK_WLAN_ACTIVE:-1}" = 0 ]; then
-  line="status=no_live_pmk wlan_active=0 ap_active=0 ch=11 ssid_match=0 psk_len=0 pmk_src=none pmk_match=0 row_src=exact"
+if [ "${WCP_TEST_MOCK_WLAN_ACTIVE_OK:-0}" = 1 ]; then
+  ap_v="${WCP_TEST_MOCK_AP_ACTIVE:-1}"
+  line="status=ok wlan_active=0 ap_active=${ap_v} ch=11 ssid_match=1 psk_len=20 pmk_src=cfg pmk_match=1 row_src=exact"
+  [ -n "$diag_p" ] && echo "$line" > "$diag_p"
+  [ "$diag_mode" = 1 ] && echo "$line"
+  echo "SqliteVerifiedPass1!"
+  exit 0
+elif [ "${WCP_TEST_MOCK_WLAN_ACTIVE:-1}" = 0 ]; then
+  ap_v="${WCP_TEST_MOCK_AP_ACTIVE:-0}"
+  line="status=no_live_pmk wlan_active=0 ap_active=${ap_v} ch=11 ssid_match=0 psk_len=0 pmk_src=none pmk_match=0 row_src=exact"
   [ -n "$diag_p" ] && echo "$line" > "$diag_p"
   [ "$diag_mode" = 1 ] && echo "$line"
   exit 5
@@ -1054,7 +1286,7 @@ fi
             newline='\n',
         )
         mock_wcfg.chmod(0o755)
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').unlink(missing_ok=True)
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').unlink(missing_ok=True)
         for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log'):
             (dram / f).unlink(missing_ok=True)
         run_sh(
@@ -1079,7 +1311,7 @@ fi
         assert 'Wi-Fi PSK src : sqlite_verified' in st_9e.stdout
 
         # 9f: SQLite helper reports pmk_mismatch -> silent fallback to wifi_pass.txt
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').write_text('FallbackPass99\n', encoding='utf-8', newline='\n')
         for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log'):
             (dram / f).unlink(missing_ok=True)
         run_sh(
@@ -1101,7 +1333,7 @@ fi
             assert secret not in dlog_9f, f'Secret leaked in daemon.log: {secret}'
 
         # 9g: dynamic BT MAC + occupied Slot 0 -> picks free Slot 1 + records wifi_ie.slot=1
-        (droot / 'mnt/ota/p0916_wcp/conf/wifi_pass.txt').unlink(missing_ok=True)
+        (droot / 'mnt/ota/mhi2_wcp/conf/wifi_pass.txt').unlink(missing_ok=True)
         for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'wcp_bt_mac.txt'):
             (dram / f).unlink(missing_ok=True)
         (droot / '.dmock_cmds.log').unlink(missing_ok=True)
@@ -1143,15 +1375,15 @@ fi
         for rel in (
             'mnt/app/eso/bin/apps',
             'mnt/app/eso/hmi/engdefs',
-            'mnt/app/p0916_wcp',
-            'mnt/ota/p0916_wcp',
+            'mnt/app/mhi2_wcp',
+            'mnt/ota/mhi2_wcp',
             'ramdisk/p0916-btstack-trial',
             'etc',
             'net/rcc/mnt/efs-persist/SWDL',
             'dev/ooc',
         ):
             (rest_root / rel).mkdir(parents=True, exist_ok=True)
-        (rest_root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        (rest_root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text(f'{primary_train}\n', encoding='utf-8')
         (rest_root / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
         (rest_root / 'etc/pf.conf').write_text('block all\n', encoding='utf-8')
         (rest_root / 'ramdisk/p0916-btstack-trial/wifi_ie.slot').write_text('1\n', encoding='utf-8')
@@ -1172,15 +1404,15 @@ fi
         for rel in (
             'mnt/app/eso/bin/apps',
             'mnt/app/eso/hmi/engdefs',
-            'mnt/app/p0916_wcp',
-            'mnt/ota/p0916_wcp',
+            'mnt/app/mhi2_wcp',
+            'mnt/ota/mhi2_wcp',
             'ramdisk/p0916-btstack-trial',
             'etc',
             'net/rcc/mnt/efs-persist/SWDL',
             'dev/ooc',
         ):
             (rest_fallback / rel).mkdir(parents=True, exist_ok=True)
-        (rest_fallback / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text('MHI2_CN_AU37x_P0916\n', encoding='utf-8')
+        (rest_fallback / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text(f'{primary_train}\n', encoding='utf-8')
         (rest_fallback / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
         (rest_fallback / 'etc/pf.conf').write_text('block all\n', encoding='utf-8')
         ie_scan_file = td_path / 'ie_scan.txt'
@@ -1266,7 +1498,7 @@ fi
             },
         )
         dlog_9i = (dram / 'daemon.log').read_text(encoding='utf-8')
-        assert 'wifi_wlan_active=0 waiting_silent' in dlog_9i
+        assert 'wifi_wlan_active=0 waiting_silent bss=stopped wlan_active=0 ap_active=0' in dlog_9i
         assert not (dram / 'wifi.once').exists()
         cmds_9i = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
         assert 'sys_cfg_custom_ie' not in cmds_9i and 'pfctl' not in cmds_9i
@@ -1318,7 +1550,7 @@ fi
         assert 'sys_cfg_custom_ie 0 0' in (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
 
         # 9k: last_bt_peer.bin validation, initial restore, and OTA sync
-        dpair = droot / 'mnt/ota/p0916_wcp/pair'
+        dpair = droot / 'mnt/ota/mhi2_wcp/pair'
         for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'daemon.stop', 'last_bt_peer.bin'):
             (dram / f).unlink(missing_ok=True)
         (dram / 'pair_synced').mkdir(parents=True, exist_ok=True)
@@ -1535,20 +1767,188 @@ fi
         assert 'pairing_id=fail' in dlog_9o
         assert 'wifi_once=skip reason=no_pi' in dlog_9o
 
-    print('PASS: P0916 Native Wireless CarPlay installation, recovery, runtime and GEM scenarios.')
+        # 9p: Issue #10 BSS-first recovery & bss=stopped diagnostics (Case B silent hold + Case A wlan_active=0 ap_active=1 recovery)
+        (dpair / 'pairing_id.txt').write_text('11111111-2222-4333-8444-555555555555\n', encoding='utf-8')
+        (dram / 'wcp_bt_mac.txt').write_text('A1:B2:C3:D4:E5:F6\n', encoding='utf-8', newline='\n')
+        (droot / 'etc/pf.conf').write_text(
+            'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }\n'
+            'queue control_out bandwidth 10%\n'
+            'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)\n'
+            'block in quick on $wlan_if from any to ($wlan_if)\n'
+            'anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>\n'
+            'anchor mmi_data out on $ppp_if from ($ppp_if) to any\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        # 9p-1 (Case B): BSS stays stopped & wlan_active=0 ap_active=0 -> single waiting_silent log, zero IE/PF writes
+        for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'daemon.stop'):
+            (dram / f).unlink(missing_ok=True)
+        (droot / '.dmock_cmds.log').write_text('', encoding='utf-8')
+        bss_flag = td_path / 'mock_bss_started.flag'
+        bss_flag.unlink(missing_ok=True)
+        proc_9p1 = subprocess.Popen(
+            [sh_bin, daemon_sh.as_posix()],
+            env={
+                **os.environ,
+                'WCP_ROOT': droot.as_posix(),
+                'WCP_TEST_PATH': to_msys_path(dmock_9k),
+                'WCP_SKIP_BOOT_STAGGER': '1',
+                'WCP_TEST_MOCK_BSS_FLAG_FILE': bss_flag.as_posix(),
+                'WCP_TEST_MOCK_WLAN_ACTIVE': '0',
+                'WCP_TEST_MOCK_AP_ACTIVE': '0',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline_9p1 = time.time() + 10.0
+        while time.time() < deadline_9p1:
+            if (dram / 'daemon.log').is_file() and 'waiting_silent' in (dram / 'daemon.log').read_text(encoding='utf-8'):
+                time.sleep(0.3)
+                break
+            time.sleep(0.1)
+        (dram / 'daemon.stop').write_text('', encoding='utf-8')
+        proc_9p1.wait(timeout=10)
+        assert proc_9p1.returncode == 0
+        dlog_9p1 = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert dlog_9p1.count('wifi_wlan_active=0 waiting_silent bss=stopped wlan_active=0 ap_active=0') == 1, dlog_9p1
+        assert not (dram / 'wifi.once').exists()
+        cmds_9p1 = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'sys_cfg_custom_ie' not in cmds_9p1 and 'pfctl' not in cmds_9p1
+
+        # 9p-2 (Case A): cold-boot BSS=Stopped + wlan_active=0 ap_active=1 -> logs waiting_silent with ap_active=1,
+        # then BSS flips Started while wlan_active STAYS 0 -> recovers via uap_bss_started, writes wifi.once + IE + PF
+        for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'daemon.stop'):
+            (dram / f).unlink(missing_ok=True)
+        (droot / '.dmock_cmds.log').write_text('', encoding='utf-8')
+        bss_flag.unlink(missing_ok=True)
+        proc_9p2 = subprocess.Popen(
+            [sh_bin, daemon_sh.as_posix()],
+            env={
+                **os.environ,
+                'WCP_ROOT': droot.as_posix(),
+                'WCP_TEST_PATH': to_msys_path(dmock_9k),
+                'WCP_SKIP_BOOT_STAGGER': '1',
+                'WCP_TEST_MOCK_BSS_FLAG_FILE': bss_flag.as_posix(),
+                'WCP_TEST_MOCK_WLAN_ACTIVE_OK': '1',
+                'WCP_TEST_MOCK_AP_ACTIVE': '1',
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline_9p2 = time.time() + 10.0
+        while time.time() < deadline_9p2:
+            if (dram / 'daemon.log').is_file() and 'waiting_silent bss=stopped wlan_active=0 ap_active=1' in (dram / 'daemon.log').read_text(encoding='utf-8'):
+                break
+            time.sleep(0.1)
+        assert 'wifi_wlan_active=0 waiting_silent bss=stopped wlan_active=0 ap_active=1' in (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert not (dram / 'wifi.once').exists()
+        # Flip live BSS to Started while SQLite wlan_active remains 0
+        bss_flag.write_text('started\n', encoding='utf-8')
+        deadline_9p2_rec = time.time() + 10.0
+        while time.time() < deadline_9p2_rec and not (dram / 'wifi_ie.slot').exists():
+            time.sleep(0.1)
+        (dram / 'daemon.stop').write_text('', encoding='utf-8')
+        proc_9p2.wait(timeout=10)
+        assert proc_9p2.returncode == 0
+        dlog_9p2 = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'wifi_wlan_active=1 recovered bss=started' in dlog_9p2, dlog_9p2
+        assert 'wifi_once=ready psk_src=sqlite_verified' in dlog_9p2, dlog_9p2
+        assert 'wifi_ie=installed slot=0' in dlog_9p2, dlog_9p2
+        assert 'pf_wireless=loaded' in dlog_9p2, dlog_9p2
+        assert len((dram / 'wifi.once').read_text(encoding='utf-8').splitlines()) == 10
+        assert 'SqliteVerifiedPass1!' not in dlog_9p2
+
+        # 9q: Third-party VC hooks.d/ interface (zero-intrusion when empty + 3 event edges + failure isolation)
+        assert not (dram / 'hooks.log').exists(), 'Empty/absent hooks.d/ must not create hooks.log'
+        assert 'vc_hooks' not in dlog_9p2, 'Empty/absent hooks.d/ must not log vc_hooks'
+
+        app_hooks = droot / 'mnt/app/mhi2_wcp/hooks.d'
+        ota_hooks = droot / 'mnt/ota/mhi2_wcp/hooks.d'
+        app_hooks.mkdir(parents=True, exist_ok=True)
+        ota_hooks.mkdir(parents=True, exist_ok=True)
+        (app_hooks / '10_app.sh').write_text(
+            '#!/bin/sh\necho "app:$1:$WCP_EVENT:$WCP_RAM_DIR:$WCP_APP_DIR:$WCP_OTA_DIR" >> "$WCP_RAM_DIR/hook_trace.txt"\necho "app_hook_$1"\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (ota_hooks / '20_ota.sh').write_text(
+            '#!/bin/sh\necho "ota:$1:$WCP_EVENT" >> "$WCP_RAM_DIR/hook_trace.txt"\necho "ota_hook_$1"\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (ota_hooks / '30_fail.sh').write_text(
+            '#!/bin/sh\necho "fail_hook_$1"\nexit 42\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        for f in ('wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'daemon.stop', 'hooks.log', 'hook_trace.txt', 'wcp_server.ready'):
+            (dram / f).unlink(missing_ok=True)
+        bss_flag.write_text('started\n', encoding='utf-8')
+        proc_9q = subprocess.Popen(
+            [sh_bin, daemon_sh.as_posix()],
+            env={
+                **os.environ,
+                'WCP_ROOT': droot.as_posix(),
+                'WCP_TEST_PATH': to_msys_path(dmock_9k),
+                'WCP_SKIP_BOOT_STAGGER': '1',
+                'WCP_TEST_MOCK_BSS_FLAG_FILE': bss_flag.as_posix(),
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        def wait_trace(token: str, timeout_s: float = 15.0):
+            dl = time.time() + timeout_s
+            while time.time() < dl:
+                if (dram / 'hook_trace.txt').is_file() and token in (dram / 'hook_trace.txt').read_text(encoding='utf-8'):
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f'Timed out waiting for {token!r} in hook_trace.txt')
+
+        wait_trace('app:boot:boot:')
+        wait_trace('ota:boot:boot')
+        (dram / 'wcp_server.ready').write_text('', encoding='utf-8')
+        wait_trace('app:session_start:session_start:')
+        wait_trace('ota:session_start:session_start')
+        (dram / 'wcp_server.ready').unlink(missing_ok=True)
+        wait_trace('app:session_stop:session_stop:')
+        wait_trace('ota:session_stop:session_stop')
+        (dram / 'daemon.stop').write_text('', encoding='utf-8')
+        proc_9q.wait(timeout=15)
+        assert proc_9q.returncode == 0
+        trace_txt = (dram / 'hook_trace.txt').read_text(encoding='utf-8')
+        expected_env_suffix = f'{dram.as_posix()}:{(droot / "mnt/app/mhi2_wcp").as_posix()}:{(droot / "mnt/ota/mhi2_wcp").as_posix()}'
+        assert f'app:boot:boot:{expected_env_suffix}' in trace_txt, trace_txt
+        assert f'app:session_start:session_start:{expected_env_suffix}' in trace_txt, trace_txt
+        assert f'app:session_stop:session_stop:{expected_env_suffix}' in trace_txt, trace_txt
+        dlog_9q = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'vc_hooks event=boot count=3' in dlog_9q, dlog_9q
+        assert 'vc_hooks event=session_start count=3' in dlog_9q, dlog_9q
+        assert 'vc_hooks event=session_stop count=3' in dlog_9q, dlog_9q
+        hlog_9q = (dram / 'hooks.log').read_text(encoding='utf-8')
+        assert 'app_hook_boot' in hlog_9q and 'ota_hook_session_start' in hlog_9q and 'ota_hook_session_stop' in hlog_9q
+        print('PASS: hooks.d/ zero-intrusion, 3 event edges, env vars & failure isolation verified.', flush=True)
+
+    print(f'PASS: [{profile}] Native Wireless CarPlay installation, recovery, runtime and GEM scenarios.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app_image', nargs='?', type=Path,
-                        help='stock P0916 appimg export containing eso/bin/apps (or set P0916_APPIMG)')
+                        help='stock appimg or flat stock dir (or set P0916_APPIMG)')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     args = parser.parse_args()
     app_image = args.app_image or (Path(os.environ['P0916_APPIMG']) if os.environ.get('P0916_APPIMG') else None)
     if app_image is None:
         parser.error('pass stock appimg directory or set P0916_APPIMG')
     sh_bin = find_posix_sh()
     run_static_checks(sh_bin)
-    run_integration_tests(sh_bin, app_image)
+    run_integration_tests(sh_bin, app_image, profile=args.profile)
 
 
 if __name__ == '__main__':

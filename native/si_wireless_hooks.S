@@ -1,3 +1,5 @@
+#include "profiles/wcp_profile.h"
+
 .syntax unified
 .arm
 .text
@@ -47,14 +49,17 @@ p0916_si_port_check_hook:
     pop {r4, pc}
 .size p0916_si_port_check_hook, .-p0916_si_port_check_hook
 
-/* Patched at 0x18076c (b 0x180960) — MediaConnectorHandler_prepare CarPlay branch.
- * r5 = handler, r6 = dataProxy, [r6, #0x498] = activeDeviceId.
- * For wireless virtual device, jump to stock non-OTG fast path 0x18080c
- * (calls checkRunningJob(r5, 1) -> emits 0x11 PREPARED). Real USB -> 0x180960. */
+/* MediaConnectorHandler_prepare CarPlay branch.
+ * P0916: r5 = handler, r6 = dataProxy, [r6, #0x498] = activeDeviceId.
+ * CLU7 (K0730): r6 = handler, r5 = dataProxy, [r5, #0x490] = activeDeviceId. */
 .global p0916_si_prepare_hook
 .type p0916_si_prepare_hook, %function
 p0916_si_prepare_hook:
+#if WCP_SI_HOOK_VARIANT_CLU7
+    ldr r12, [r5, #WCP_SI_DP_ACTIVE_DEV_OFF]
+#else
     ldr r12, [r6, #0x498]
+#endif
     cmp r12, #P0916_WCP_VIRT_DEV_ID
     beq 1f
     ldr pc, =p0916_si_prepare_stock
@@ -66,14 +71,17 @@ p0916_si_prepare_hook:
     ldr pc, =p0916_si_prepare_fast
 .size p0916_si_prepare_hook, .-p0916_si_prepare_hook
 
-/* Patched at 0x1802e0 (b 0x180304) — MediaConnectorHandler_cleanup CarPlay branch.
- * r4 = handler, r6 = dataProxy, [r6, #0x498] = activeDeviceId.
- * For wireless virtual device, jump to stock non-OTG fast path 0x1803d8
- * (calls checkRunningJob(r4, 1) -> emits 0x13 CLEANUP_DONE). Real USB -> 0x180304. */
+/* MediaConnectorHandler_cleanup CarPlay branch.
+ * P0916: r4 = handler, r6 = dataProxy, [r6, #0x498] = activeDeviceId.
+ * CLU7 (K0730): r6 = handler, r5 = dataProxy, [r5, #0x490] = activeDeviceId. */
 .global p0916_si_cleanup_hook
 .type p0916_si_cleanup_hook, %function
 p0916_si_cleanup_hook:
+#if WCP_SI_HOOK_VARIANT_CLU7
+    ldr r12, [r5, #WCP_SI_DP_ACTIVE_DEV_OFF]
+#else
     ldr r12, [r6, #0x498]
+#endif
     cmp r12, #P0916_WCP_VIRT_DEV_ID
     beq 1f
     ldr pc, =p0916_si_cleanup_stock
@@ -85,15 +93,35 @@ p0916_si_cleanup_hook:
     ldr pc, =p0916_si_cleanup_fast
 .size p0916_si_cleanup_hook, .-p0916_si_cleanup_hook
 
-/* Patched at 0x1890d8 (unique caller 0x188efc in CSIStateRunning::onJob_connect).
- * r3 = dataProxy, r5 = requested deviceID, r7 = requested app (0 = CARPLAY).
- * Under wireless split-brain (r5 == 0x5700, r7 == 0, internalRestartOngoing == 0),
- * notify si_watcher_thread to cleanly bounce instead of throwing asyncException(6),
- * and jump to the stock onJob_connect epilogue at 0x188f80.
- * Real USB devices and non-CarPlay / ongoing internal restarts stay 100% stock. */
+/* CSIStateRunning::onJob_connect same-device split-brain recovery hook.
+ * P0916 (0x1890d8): r3 = dataProxy, r5 = requested deviceID, r7 = requested app (0 = CARPLAY).
+ * CLU7 K0730 (0x185e2c): r6 = this, r7 = requested deviceID, r5 = requested app (0 = CARPLAY);
+ *   must preserve r3 = [r6, #0x60] (dataProxy) when resuming at 0x185e30. */
 .global p0916_si_connect_same_hook
 .type p0916_si_connect_same_hook, %function
 p0916_si_connect_same_hook:
+#if WCP_SI_HOOK_VARIANT_CLU7
+    ldr r3, [r6, #0x60]
+    cmp r7, #P0916_WCP_VIRT_DEV_ID
+    bne 1f
+    cmp r5, #0
+    bne 1f
+    ldr r12, [r3, #WCP_SI_DP_ACTIVE_DEV_OFF]
+    cmp r12, #P0916_WCP_VIRT_DEV_ID
+    bne 1f
+    ldr r12, [r3, #WCP_SI_DP_ACTIVE_APP_OFF]
+    cmp r12, #0
+    bne 1f
+    ldrb r12, [r3, #WCP_SI_DP_INTERNAL_RESTART_OFF]
+    cmp r12, #0
+    bne 1f
+    push {r0-r3, r12, lr}
+    bl p0916_si_on_same_connect
+    pop {r0-r3, r12, lr}
+    ldr pc, =p0916_si_connect_same_exit
+1:
+    ldr pc, =p0916_si_connect_same_resume
+#else
     ldrb r3, [r3, #0x4e4]
     cmp r3, #0
     bne 1f
@@ -107,6 +135,7 @@ p0916_si_connect_same_hook:
     ldr pc, =p0916_si_connect_same_exit
 1:
     ldr pc, =p0916_si_connect_same_resume
+#endif
 .size p0916_si_connect_same_hook, .-p0916_si_connect_same_hook
 
 /* Patched at 0x17ca28 (unique CDeviceDetection USB caller bl 0x16f828).
@@ -166,13 +195,25 @@ p0916_si_connect_hook:
     b p0916_si_connect
 .size p0916_si_connect_hook, .-p0916_si_connect_hook
 
-/* Patched at 0x165894 (onEvent_restartRequest bl 0x169018 hasDeviceFlag).
- * r1 = activeDeviceId. Returns 1 (DEACTIVATED) when 0x5700 was manually
- * disconnected so internalRestartOngoing is NOT set; otherwise tail-calls
- * stock hasDeviceFlag (preserving passive-disconnect auto-restart). */
+/* onEvent_restartRequest DEACTIVATED guard.
+ * P0916 (0x165894): patches bl hasDeviceFlag; returns 1 when 0x5700 is manually deactivated.
+ * CLU7 K0730 (0x162a30): patches strb r3, [r0, #0x5e4] with bl; skips strb when 0x5700 is deactivated. */
 .global p0916_si_restart_has_flag_hook
 .type p0916_si_restart_has_flag_hook, %function
 p0916_si_restart_has_flag_hook:
+#if WCP_SI_HOOK_VARIANT_CLU7
+    ldr r12, [r0, #WCP_SI_CTRL_ACTIVE_DEV_OFF]
+    cmp r12, #P0916_WCP_VIRT_DEV_ID
+    bne 1f
+    push {r0-r3, r12, lr}
+    bl p0916_si_is_virt_deactivated
+    cmp r0, #0
+    pop {r0-r3, r12, lr}
+    bxne lr
+1:
+    strb r3, [r0, #WCP_SI_CTRL_INTERNAL_RESTART_OFF]
+    bx lr
+#else
     cmp r1, #P0916_WCP_VIRT_DEV_ID
     bne 1f
     push {r0-r3, r12, lr}
@@ -184,6 +225,7 @@ p0916_si_restart_has_flag_hook:
     bx lr
 1:
     b p0916_si_has_device_flag
+#endif
 .size p0916_si_restart_has_flag_hook, .-p0916_si_restart_has_flag_hook
 
 .ltorg

@@ -1,4 +1,5 @@
-#include "p0916_stock210_fp.h"
+#define WCP_PROFILE_NEED_AIRPLAY_FP 1
+#include "profiles/wcp_profile.h"
 #include "qnx65_abi.h"
 #include "wcp_altscreen_relay.h"
 #include "wcp_audio_relay.h"
@@ -9,9 +10,9 @@
 
 #define WCP_EXPORT __attribute__((visibility("default")))
 
-/* Verified P0916 libairplay.so object layout constants */
+/* Verified libairplay.so object layout constants */
 enum {
-    CP210_HTTP_SERVER_CREATE_RVA = 0x667b4u,
+    CP210_HTTP_SERVER_CREATE_RVA = WCP_CP210_HTTP_SERVER_CREATE_RVA,
     CP210_DELEGATE_WORDS = 11u,
 
     CP210_CONN_OWNER = 0x08u,
@@ -48,24 +49,24 @@ enum {
     CP210_NET_READ = 0x14u
 };
 
-/* Verified P0916 dio_manager fixed ET_EXEC addresses (image base 0x100000) */
+/* Verified dio_manager fixed ET_EXEC addresses (image base 0x100000, profile-selected) */
 enum {
-    P0916_DIO_NEW_MGR_RET = 0x173210u,
-    P0916_DIO_MGR_SIZE = 0x580u,
-    P0916_DIO_IFACE_RET = 0x15d9bcu, /* "interfaceName" = "carplay0" (0x15d9b8 bl); 0x15da18 is "model" */
-    P0916_DIO_FILL_DIMS_ADDR = 0x168b64u,
-    P0916_DIO_RESTART_MDNSD_ADDR = 0x158778u,
-    P0916_DIO_START_AIRPLAY_ADDR = 0x158968u,
-    P0916_DIO_DIMS_OFFSET = 0x268u,
-    P0916_DIO_SI_INIT_SHAREDPTR_RET = 0x1669a8u, /* CSIService::initService SharedPtr assign return */
-    P0916_DIO_AP_PROXY_CTOR_ADDR = 0x12a9c0u,    /* CAirPlayStatusEventProxy::ctor(proxy, listenerId) */
-    P0916_DIO_AP_PROXY_NOTIFY_ADDR = 0x12a920u,  /* CAirPlayStatusEventProxy::notify(proxy, event) */
-    P0916_DIO_AP_PROXY_DTOR_ADDR = 0x12a950u,    /* CAirPlayStatusEventProxy::dtor(proxy) */
-    P0916_DIO_PPS_PROXY_OFF = 0x150u,            /* CDIOManager::m_ppsServiceProxy */
-    P0916_DIO_PPS_PROXY_STOP_ADDR = 0x11f5e0u,   /* CPPSServiceJobProxy::stop */
-    P0916_DIO_PPS_PROXY_START_ADDR = 0x11f600u,  /* CPPSServiceJobProxy::start */
-    P0916_DIO_DSI_CARPLAY_OFF = 0x228u,          /* CDIOManager::m_dsiCarplay (0x161744) */
-    P0916_DIO_NIGHTMODE_OFF = 0xedu              /* CDSICarplayImpl::m_nightMode (0x161764, 0x16bea8) */
+    P0916_DIO_NEW_MGR_RET = WCP_DIO_NEW_MGR_RET,
+    P0916_DIO_MGR_SIZE = WCP_DIO_MGR_SIZE,
+    P0916_DIO_IFACE_RET = WCP_DIO_IFACE_RET,
+    P0916_DIO_FILL_DIMS_ADDR = WCP_DIO_FILL_DIMS_ADDR,
+    P0916_DIO_RESTART_MDNSD_ADDR = WCP_DIO_RESTART_MDNSD_ADDR,
+    P0916_DIO_START_AIRPLAY_ADDR = WCP_DIO_START_AIRPLAY_ADDR,
+    P0916_DIO_DIMS_OFFSET = WCP_DIO_DIMS_OFFSET,
+    P0916_DIO_SI_INIT_SHAREDPTR_RET = WCP_DIO_SI_INIT_SHAREDPTR_RET,
+    P0916_DIO_AP_PROXY_CTOR_ADDR = WCP_DIO_AP_PROXY_CTOR_ADDR,
+    P0916_DIO_AP_PROXY_NOTIFY_ADDR = WCP_DIO_AP_PROXY_NOTIFY_ADDR,
+    P0916_DIO_AP_PROXY_DTOR_ADDR = WCP_DIO_AP_PROXY_DTOR_ADDR,
+    P0916_DIO_PPS_PROXY_OFF = WCP_DIO_PPS_PROXY_OFF,
+    P0916_DIO_PPS_PROXY_STOP_ADDR = WCP_DIO_PPS_PROXY_STOP_ADDR,
+    P0916_DIO_PPS_PROXY_START_ADDR = WCP_DIO_PPS_PROXY_START_ADDR,
+    P0916_DIO_DSI_CARPLAY_OFF = WCP_DIO_DSI_CARPLAY_OFF,
+    P0916_DIO_NIGHTMODE_OFF = WCP_DIO_NIGHTMODE_OFF
 };
 
 #define WCP_MAX_CTRL 16u
@@ -1283,6 +1284,42 @@ static void dio_pps_reader_stop(void)
 
 static void *si_iap2_notify_thread(void *arg)
 {
+#if WCP_DIO_SI_NOTIFY_DIRECT_CB
+    typedef void (*si_state_cb_fn)(void *, int);
+    void *mgr = NULL;
+    void *launcher = NULL;
+    uint32_t cb_fn = 0u;
+    uint32_t cb_delta = 0u;
+
+    (void)arg;
+    /* Let CSIService::initService -> restartMdnsd -> setupService settle cleanly. */
+    (void)usleep(800000u);
+
+    pthread_mutex_lock(&g_dio_lock);
+    mgr = g_dio_mgr;
+    if (mgr) {
+        launcher = read_ptr(mgr, WCP_DIO_SI_LAUNCHER_OFF);
+        cb_fn = read_u32(mgr, WCP_DIO_SI_STATE_CB_OFF);
+        cb_delta = read_u32(mgr, WCP_DIO_SI_STATE_DELTA_OFF);
+    }
+    pthread_mutex_unlock(&g_dio_lock);
+
+    if (!mgr) {
+        wcp_log("SI_IAP2_NOTIFY_FAIL reason=no_mgr");
+        return NULL;
+    }
+    if (!launcher || cb_fn != WCP_DIO_SI_STATE_CB_ADDR || cb_delta != 0u) {
+        wcp_log("SI_IAP2_NOTIFY_FAIL reason=bad_cb launcher=%u cb=0x%x delta=0x%x",
+                launcher ? 1u : 0u, (unsigned)cb_fn, (unsigned)cb_delta);
+        return NULL;
+    }
+    {
+        si_state_cb_fn cb = (si_state_cb_fn)(uintptr_t)cb_fn;
+        cb(launcher, 1); /* SERVICESTATE_SETUP_COMPLETED (1) -> SI transitions INITIALIZING -> INITIALIZED */
+    }
+    wcp_log("SI_IAP2_NOTIFY_SENT mode=direct_cb");
+    return NULL;
+#else
     typedef void (*proxy_ctor_fn)(void *, int);
     typedef void (*proxy_notify_fn)(void *, int);
     typedef void (*proxy_dtor_fn)(void *);
@@ -1301,6 +1338,7 @@ static void *si_iap2_notify_thread(void *arg)
     dtor(proxy_buf);
     wcp_log("SI_IAP2_NOTIFY_SENT");
     return NULL;
+#endif
 }
 
 WCP_EXPORT void *_ZN4util20SharedPtrDefaultBaseaSERKS0_(void *dst, const void *src)

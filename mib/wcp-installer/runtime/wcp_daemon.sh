@@ -8,8 +8,8 @@ export LC_ALL PATH
 unset LD_PRELOAD
 
 WCP_ROOT=${WCP_ROOT:-}
-app_base="${WCP_ROOT}/mnt/app/p0916_wcp"
-ota_base="${WCP_ROOT}/mnt/ota/p0916_wcp"
+app_base="${WCP_ROOT}/mnt/app/mhi2_wcp"
+ota_base="${WCP_ROOT}/mnt/ota/mhi2_wcp"
 ram="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 runtime_libs="${WCP_ROOT}/lib:${WCP_ROOT}/mnt/app/root/lib-target:${WCP_ROOT}/eso/lib:${WCP_ROOT}/mnt/app/armle/lib:${WCP_ROOT}/mnt/app/armle/lib/dll:${WCP_ROOT}/mnt/app/armle/usr/lib:${WCP_ROOT}/mnt/app/eso/lib:${WCP_ROOT}/usr/lib:/proc/boot:/root/lib-target:/mnt/app/eso/lib/factories"
 uaputl_bin="${WCP_ROOT}/mnt/app/armle/sbin/uaputl"
@@ -40,7 +40,7 @@ snapshot_logs_to_sd() {
     sd_dir=$1
     prefix=${2:-snap}
     [ -n "$sd_dir" ] && [ -d "$sd_dir" ] || return 1
-    log_root="$sd_dir/P0916_WCP_LOGS"
+    log_root="$sd_dir/MHI2_WCP_LOGS"
     if [ ! -d "$log_root" ]; then
         mkdir -p "$log_root" 2>/dev/null || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
@@ -407,7 +407,7 @@ read_bt_mac_hex() {
 probe_wlan_active() {
     wifi_cfg_bin="$app_base/bin/wcp_wifi_cfg"
     if [ ! -x "$wifi_cfg_bin" ]; then
-        echo unknown
+        echo 'unknown wlan_active=-1 ap_active=-1'
         return 0
     fi
     diag_out=$(LD_LIBRARY_PATH="$runtime_libs" "$wifi_cfg_bin" \
@@ -415,7 +415,7 @@ probe_wlan_active() {
         --uaputl-cfg "${WCP_ROOT}/tmp/uaputl.cfg" \
         --diag 2>/dev/null) || :
     if [ -z "$diag_out" ]; then
-        echo unknown
+        echo 'unknown wlan_active=-1 ap_active=-1'
         return 0
     fi
     echo "$diag_out" | awk '
@@ -427,9 +427,10 @@ probe_wlan_active() {
             }
         }
         END {
-            if (wa == 0 || aa == 0) print "off"
-            else if (wa == 1 && aa == 1) print "on"
-            else print "unknown"
+            if (wa == 0 || aa == 0) st = "off"
+            else if (wa == 1 && aa == 1) st = "on"
+            else st = "unknown"
+            print st " wlan_active=" wa " ap_active=" aa
         }'
 }
 
@@ -793,29 +794,36 @@ uap_ready=no
 if uap_bss_started; then
     uap_ready=yes
 elif [ ! -f "$ram/daemon.stop" ]; then
-    wlan_state=$(probe_wlan_active)
-    if [ "$wlan_state" = off ]; then
-        wlan_silent_logged=yes
-        daemon_log 'wifi_wlan_active=0 waiting_silent'
-    else
-        uap_wait=0
-        while [ ! -f "$ram/daemon.stop" ] && [ "$uap_wait" -lt 30 ]; do
-            if [ "$uap_wait" -eq 5 ] || [ "$uap_wait" -eq 15 ]; then
-                wlan_state=$(probe_wlan_active)
-                if [ "$wlan_state" = off ]; then
-                    wlan_silent_logged=yes
-                    daemon_log 'wifi_wlan_active=0 waiting_silent'
+    wlan_probe=$(probe_wlan_active)
+    case "$wlan_probe" in
+        off\ *)
+            wlan_diag=${wlan_probe#off }
+            wlan_silent_logged=yes
+            daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+            ;;
+        *)
+            uap_wait=0
+            while [ ! -f "$ram/daemon.stop" ] && [ "$uap_wait" -lt 30 ]; do
+                if uap_bss_started; then
+                    uap_ready=yes
                     break
                 fi
-            fi
-            if uap_bss_started; then
-                uap_ready=yes
-                break
-            fi
-            sleep 2 || break
-            uap_wait=$((uap_wait + 1))
-        done
-    fi
+                if [ "$uap_wait" -eq 5 ] || [ "$uap_wait" -eq 15 ]; then
+                    wlan_probe=$(probe_wlan_active)
+                    case "$wlan_probe" in
+                        off\ *)
+                            wlan_diag=${wlan_probe#off }
+                            wlan_silent_logged=yes
+                            daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+                            break
+                            ;;
+                    esac
+                fi
+                sleep 2 || break
+                uap_wait=$((uap_wait + 1))
+            done
+            ;;
+    esac
 fi
 
 if [ "$uap_ready" = yes ] && [ ! -f "$ram/daemon.stop" ]; then
@@ -840,7 +848,7 @@ total_log_bytes() {
 last_snap_bytes=0
 snap_sd_if_armed() {
     sd_dir=$(find_sd_card) || return 0
-    if [ -e "$sd_dir/P0916_WCP_LOG_SD.TXT" ]; then
+    if [ -e "$sd_dir/MHI2_WCP_LOG_SD.TXT" ] || [ -e "$sd_dir/P0916_WCP_LOG_SD.TXT" ]; then
         snapshot_logs_to_sd "$sd_dir" snap >/dev/null 2>&1 || :
         last_snap_bytes=$(total_log_bytes)
     fi
@@ -874,23 +882,44 @@ ensure_vc_renderers_once() {
     daemon_log "vc_renderers rgd=$vc_rgd alt=$vc_alt"
 }
 
+run_vc_hooks() {
+    hk_event=$1
+    hk_ran=0
+    for hk_dir in "$app_base/hooks.d" "$ota_base/hooks.d"; do
+        [ -d "$hk_dir" ] || continue
+        for hk_sh in "$hk_dir"/*.sh; do
+            [ -f "$hk_sh" ] && [ -r "$hk_sh" ] || continue
+            WCP_EVENT="$hk_event" WCP_RAM_DIR="$ram" WCP_APP_DIR="$app_base" WCP_OTA_DIR="$ota_base" \
+                /bin/sh "$hk_sh" "$hk_event" </dev/null >>"$ram/hooks.log" 2>&1 &
+            hk_ran=$((hk_ran + 1))
+        done
+    done
+    if [ "$hk_ran" -gt 0 ]; then
+        daemon_log "vc_hooks event=$hk_event count=$hk_ran"
+    fi
+}
+
 ensure_vc_renderers_once
+run_vc_hooks boot
 
 # Avoid network queries during active CarPlay sessions.
 tick=0
 vc_session_checked=no
 while [ ! -f "$ram/daemon.stop" ]; do
     if [ "$uap_ready" != yes ] && [ $((tick % 5)) -eq 0 ]; then
-        wlan_state=$(probe_wlan_active)
-        if [ "$wlan_state" = off ]; then
-            if [ "$wlan_silent_logged" != yes ]; then
-                wlan_silent_logged=yes
-                daemon_log 'wifi_wlan_active=0 waiting_silent'
-            fi
-        elif uap_bss_started; then
+        if uap_bss_started; then
             uap_ready=yes
-            daemon_log 'wifi_wlan_active=1 recovered'
+            daemon_log 'wifi_wlan_active=1 recovered bss=started'
             setup_wireless_ap
+        elif [ "$wlan_silent_logged" != yes ]; then
+            wlan_probe=$(probe_wlan_active)
+            case "$wlan_probe" in
+                off\ *)
+                    wlan_diag=${wlan_probe#off }
+                    wlan_silent_logged=yes
+                    daemon_log "wifi_wlan_active=0 waiting_silent bss=stopped $wlan_diag"
+                    ;;
+            esac
         fi
     fi
 
@@ -929,9 +958,13 @@ while [ ! -f "$ram/daemon.stop" ]; do
         if [ "$vc_session_checked" = no ]; then
             ensure_vc_renderers_once
             vc_session_checked=yes
+            run_vc_hooks session_start
         fi
     else
-        vc_session_checked=no
+        if [ "$vc_session_checked" = yes ]; then
+            vc_session_checked=no
+            run_vc_hooks session_stop
+        fi
     fi
 
     if [ $((tick % 3)) -eq 0 ] && [ -f "$ram/wcp_server.ready" ]; then

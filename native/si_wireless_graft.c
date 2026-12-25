@@ -1,6 +1,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "profiles/wcp_profile.h"
+
 /* Wireless CarPlay graft for Audi MHI2 CN P0916 smartphone_integrator
  * (SHA-256 c891f8bc467ca9a433f6c262d4ce68ef9e9e3a21a01fd65bdc50bc5dae0235bf).
  *
@@ -603,7 +605,7 @@ static uint8_t *si_get_ready_controller(void)
         return NULL;
     if (inst[0x11c] == 0u && !(inst[0x100] && inst[0x101] && inst[0x102] && inst[0x103]))
         return NULL;
-    p0916_si_memcpy(&dsi_impl, inst + 0xc44, sizeof dsi_impl);
+    p0916_si_memcpy(&dsi_impl, inst + (size_t)WCP_SI_CTRL_DSI_IMPL_OFF, sizeof dsi_impl);
     if (dsi_impl == NULL)
         return NULL;
     return inst;
@@ -615,8 +617,8 @@ static int si_other_app_active(const uint8_t *inst)
     int32_t active_app = -1;
     int32_t active_dev = -1;
 
-    p0916_si_memcpy(&active_app, data_proxy + 0x488, sizeof active_app);
-    p0916_si_memcpy(&active_dev, data_proxy + 0x498, sizeof active_dev);
+    p0916_si_memcpy(&active_app, data_proxy + (size_t)WCP_SI_DP_ACTIVE_APP_OFF, sizeof active_app);
+    p0916_si_memcpy(&active_dev, data_proxy + (size_t)WCP_SI_DP_ACTIVE_DEV_OFF, sizeof active_dev);
     return (active_app != -1 && active_dev != P0916_WCP_VIRT_DEV_ID);
 }
 
@@ -625,7 +627,7 @@ static int si_is_virt_active(const uint8_t *inst)
     const uint8_t *data_proxy = inst + 0x108;
     int32_t active_dev = -1;
 
-    p0916_si_memcpy(&active_dev, data_proxy + 0x498, sizeof active_dev);
+    p0916_si_memcpy(&active_dev, data_proxy + (size_t)WCP_SI_DP_ACTIVE_DEV_OFF, sizeof active_dev);
     return active_dev == P0916_WCP_VIRT_DEV_ID;
 }
 
@@ -732,7 +734,7 @@ int p0916_si_job_execute(struct p0916_si_job *job)
         return 0;
     }
     data_proxy = inst + 0x108;
-    p0916_si_memcpy(&dsi_impl, inst + 0xc44, sizeof dsi_impl);
+    p0916_si_memcpy(&dsi_impl, inst + (size_t)WCP_SI_CTRL_DSI_IMPL_OFF, sizeof dsi_impl);
 
     if (job->action == SI_JOB_INSERT) {
         if (si_wired_busy(inst) || si_file_exists(SI_WCP_WIRED_ACTIVE_PATH)) {
@@ -795,6 +797,9 @@ int p0916_si_job_execute(struct p0916_si_job *job)
         if (g_virt_inserted) {
             p0916_si_remove_present_device(data_proxy, P0916_WCP_VIRT_DEV_ID);
             p0916_si_on_device_removed(inst, P0916_WCP_VIRT_DEV_ID, 0u);
+#if WCP_SI_CLEAR_RESTART_ON_REMOVE
+            data_proxy[(size_t)WCP_SI_DP_INTERNAL_RESTART_OFF] = 0u;
+#endif
             g_virt_inserted = 0u;
             si_log_str("P0916_SI_VIRT_REMOVED\n");
         }
@@ -1229,7 +1234,7 @@ void p0916_si_on_proc_start(void *proc_raw)
 
     inst = p0916_si_controller_instance_ptr;
     if (inst != NULL)
-        p0916_si_memcpy(&active_dev, inst + 0x108u + 0x498u, sizeof active_dev);
+        p0916_si_memcpy(&active_dev, inst + 0x108u + (size_t)WCP_SI_DP_ACTIVE_DEV_OFF, sizeof active_dev);
     if (active_dev != P0916_WCP_VIRT_DEV_ID) {
         si_log_str("P0916_SI_PROC_START_WIRED\n");
         return;

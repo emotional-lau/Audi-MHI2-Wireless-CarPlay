@@ -7,6 +7,7 @@ import struct
 
 from build_btstack_probe import read_segments
 from p0916_arm_calls import Exec, signed
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 
 EXPECTED_CM_SIZE = 758431
@@ -46,57 +47,59 @@ WLANSERVICE_COUNT_FUNC = 0x1328f8
 WLANSERVICE_COUNT_CALLER = 0x16e230
 
 
-def verify(stock_path: Path) -> bytes:
-    """Verify stock P0916 connectionmanager identity, ELF layout, anchors, and caller uniqueness."""
+def verify(stock_path: Path, *, profile: str = 'p0916') -> bytes:
+    """Verify stock connectionmanager identity, ELF layout, anchors, and caller uniqueness."""
+    cm = resolve_profile(profile).cm
     data = stock_path.read_bytes()
-    if len(data) != EXPECTED_CM_SIZE:
-        raise ValueError(f'connectionmanager size {len(data)} != expected {EXPECTED_CM_SIZE}')
-    if sha1(data).hexdigest() != EXPECTED_CM_SHA1:
+    if len(data) != cm.size:
+        raise ValueError(f'connectionmanager size {len(data)} != expected {cm.size}')
+    if sha1(data).hexdigest() != cm.sha1:
         raise ValueError('connectionmanager SHA-1 mismatch')
-    if sha256(data).hexdigest() != EXPECTED_CM_SHA256:
+    if sha256(data).hexdigest() != cm.sha256:
         raise ValueError('connectionmanager SHA-256 mismatch')
 
     segments = read_segments(data)
     if len(segments) != 5:
         raise ValueError(f'connectionmanager segment count {len(segments)} != 5')
     rx = segments[2]
-    if rx.kind != 1 or rx.offset != 0x0 or rx.address != 0x100000 or rx.flags != 5 or rx.file_size != 0xb5760:
+    if rx.kind != 1 or rx.offset != 0x0 or rx.address != 0x100000 or rx.flags != 5 or rx.file_size != cm.rx_file_size:
         raise ValueError(f'unexpected connectionmanager RX segment: {rx}')
 
     exe = Exec(stock_path)
-    for addr, expected in CM_PROVEN_WORDS.items():
+    for addr, expected in cm.proven_words.items():
         actual = exe.word(addr)
         if actual != expected:
             raise ValueError(f'connectionmanager {addr:#x}: actual {actual:#x} != expected {expected:#x}')
 
-    # Verify 0x1328f8 has only one direct B/BL caller across the entire RX segment.
+    # Verify count helper has only one direct B/BL caller across the entire RX segment.
     direct_callers = []
     for off in range(rx.offset, rx.offset + rx.file_size, 4):
         word = struct.unpack_from('<I', data, off)[0]
         if (word & 0x0e000000) == 0x0a000000:
             va = rx.address + (off - rx.offset)
             target = (va + 8 + (signed(word & 0xffffff, 24) << 2)) & 0xffffffff
-            if target == WLANSERVICE_COUNT_FUNC:
+            if target == cm.count_func:
                 direct_callers.append(va)
-    if direct_callers != [WLANSERVICE_COUNT_CALLER]:
-        raise ValueError(f'unexpected direct callers of {WLANSERVICE_COUNT_FUNC:#x}: {[hex(a) for a in direct_callers]}')
+    if direct_callers != [cm.count_caller]:
+        raise ValueError(f'unexpected direct callers of {cm.count_func:#x}: {[hex(a) for a in direct_callers]}')
 
-    # Verify zero 32-bit pointer/vtable/literal references to 0x1328f8 in the whole binary.
-    needle = struct.pack('<I', WLANSERVICE_COUNT_FUNC)
+    # Verify zero 32-bit pointer/vtable/literal references to count helper in the whole binary.
+    needle = struct.pack('<I', cm.count_func)
     if data.count(needle) != 0:
-        raise ValueError(f'unexpected literal/vtable references to {WLANSERVICE_COUNT_FUNC:#x}')
+        raise ValueError(f'unexpected literal/vtable references to {cm.count_func:#x}')
 
     return data
 
 
-def build_cm_nosim(stock_path: Path) -> bytes:
+def build_cm_nosim(stock_path: Path, *, profile: str = 'p0916') -> bytes:
     """Build the 2-instruction (8-byte) RAM-only No-SIM connectionmanager candidate."""
-    stock = verify(stock_path)
+    cm = resolve_profile(profile).cm
+    stock = verify(stock_path, profile=profile)
     segments = read_segments(stock)
     rx = segments[2]
     out = bytearray(stock)
 
-    for va, (expected, replacement) in CM_PATCHES.items():
+    for va, (expected, replacement) in cm.patches.items():
         if not (rx.address <= va and va + 4 <= rx.address + rx.file_size):
             raise ValueError(f'patch address {va:#x} outside RX segment')
         off = rx.offset + (va - rx.address)
@@ -106,7 +109,7 @@ def build_cm_nosim(stock_path: Path) -> bytes:
         struct.pack_into('<I', out, off, replacement)
 
     result = bytes(out)
-    if len(result) != EXPECTED_CM_SIZE:
+    if len(result) != cm.size:
         raise ValueError('patched size mismatch')
     if read_segments(result) != segments:
         raise ValueError('patched ELF program headers changed')
@@ -114,7 +117,7 @@ def build_cm_nosim(stock_path: Path) -> bytes:
         raise ValueError('patched ELF entry point changed')
 
     changed_offsets = [i for i, (a, b) in enumerate(zip(stock, result)) if a != b]
-    expected_offsets = list(range(0x328f8, 0x328fc)) + list(range(0x61060, 0x61063))
+    expected_offsets = list(cm.expected_changed_offsets)
     if changed_offsets != expected_offsets:
         raise ValueError(f'unexpected changed byte offsets: {[hex(o) for o in changed_offsets]}')
     return result
@@ -122,18 +125,23 @@ def build_cm_nosim(stock_path: Path) -> bytes:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stock_cm', type=Path, help='stock P0916 connectionmanager binary')
+    parser.add_argument('stock_cm', type=Path, help='stock connectionmanager binary')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--out', type=Path, help='output path for CM_TRIAL.EXE')
     args = parser.parse_args()
 
+    prof = resolve_profile(args.profile)
     if args.out is None:
-        verify(args.stock_cm)
-        print(f'Verified {len(CM_PROVEN_WORDS)} connectionmanager P0916 anchors and single caller 0x16e230.')
+        verify(args.stock_cm, profile=args.profile)
+        print(
+            f'Verified {len(prof.cm.proven_words)} connectionmanager {prof.name} anchors '
+            f'and single caller {prof.cm.count_caller:#x}.'
+        )
     else:
-        blob = build_cm_nosim(args.stock_cm)
+        blob = build_cm_nosim(args.stock_cm, profile=args.profile)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_bytes(blob)
-        print(f'Built CM_TRIAL.EXE: {len(blob)} bytes, sha1={sha1(blob).hexdigest()}')
+        print(f'Built CM_TRIAL.EXE ({prof.name}): {len(blob)} bytes, sha1={sha1(blob).hexdigest()}')
 
 
 if __name__ == '__main__':

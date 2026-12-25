@@ -18,8 +18,12 @@ from unicorn.arm_const import (
 )
 
 from build_btstack_probe import PAGE, align, read_segments
-from build_wcp_patch import BUILD_DIR, HEADER, LITERAL, MAGIC, OUTPUT, PROFILES, RECORD, ZERO, make_patch
+from build_wcp_patch import (
+    BUILD_DIR, HEADER, LITERAL, MAGIC, OUTPUT, PROFILES, RECORD, ZERO,
+    default_patch_output, get_patch_profiles, make_patch,
+)
 from p0916_arm_calls import Exec
+from wcp_profiles import ALL_PROFILES
 
 
 STUB = 0x71000000
@@ -221,26 +225,36 @@ def test_io(elf):
     print(f'PASS: short I/O, digest boundaries, malformed patches, no-clobber, cleanup and strict align ({total_checked} accesses)', flush=True)
 
 
-def test_p0916(elf, app_image, *, patch_dir=OUTPUT, candidates_dir=BUILD_DIR):
+def test_profile_patches(elf, app_image, *, profile: str = 'p0916', patch_dir: Path | None = None,
+                         candidates_dir: Path | None = None):
+    patch_profiles = get_patch_profiles(profile)
+    pdir = patch_dir if patch_dir is not None else default_patch_output(profile)
+    cdir = candidates_dir if candidates_dir is not None else BUILD_DIR
     total = 0
-    for p in PROFILES:
-        stock, baseline = p.inputs(app_image, candidates_dir)
-        patch = (patch_dir / f'{p.name}.wcpatch').read_bytes()
+    for p in patch_profiles:
+        stock, baseline = p.inputs(app_image, cdir)
+        patch = (pdir / f'{p.name}.wcpatch').read_bytes()
         assert patch == make_patch(stock, baseline), f'{p.name}: non-reproducible patch'
         result = PatchRun(elf, stock, patch).run(0)
         assert result == baseline, f'{p.name}: reconstructed output differs from approved candidate'
         assert sha1(result).hexdigest() == p.candidate_sha1
-        print(f'PASS: {p.name} {len(patch)} -> {len(result)} bytes, exact match', flush=True)
+        print(f'PASS: [{profile}] {p.name} {len(patch)} -> {len(result)} bytes, exact match', flush=True)
         total += len(patch)
-    print(f'PASS: 3/3 P0916 exact match, total {total} bytes (strict align verified in test_io)')
+    print(f'PASS: 3/3 {profile} exact match, total {total} bytes (strict align verified in test_io)')
+
+
+def test_p0916(elf, app_image, *, patch_dir=OUTPUT, candidates_dir=BUILD_DIR):
+    test_profile_patches(elf, app_image, profile='p0916', patch_dir=patch_dir, candidates_dir=candidates_dir)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('app_image', type=Path, help='local stock export containing eso/bin/apps')
-    parser.add_argument('--patch-dir', type=Path, default=OUTPUT)
-    parser.add_argument('--candidates-dir', type=Path, default=BUILD_DIR)
+    parser.add_argument('app_image', type=Path, help='local stock export containing eso/bin/apps or flat stock binaries')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
+    parser.add_argument('--patch-dir', type=Path, default=None)
+    parser.add_argument('--candidates-dir', type=Path, default=None)
     args = parser.parse_args()
-    image = Exec(args.patch_dir / 'wcp_patch')
+    pdir = args.patch_dir if args.patch_dir is not None else default_patch_output(args.profile)
+    image = Exec(pdir / 'wcp_patch')
     test_io(image)
-    test_p0916(image, args.app_image, patch_dir=args.patch_dir, candidates_dir=args.candidates_dir)
+    test_profile_patches(image, args.app_image, profile=args.profile, patch_dir=pdir, candidates_dir=args.candidates_dir)

@@ -7,10 +7,11 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
-echo '=== P0916 Native Wireless CarPlay - Enable ==='
+echo '=== MHI2 Wireless CarPlay - Enable ==='
 echo 'Running: removing disabled flag ...'
-rm -f "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" 2>/dev/null || {
-    echo 'P0916 ERROR: failed to remove disabled marker.'
+rm -f "${WCP_ROOT}/mnt/ota/mhi2_wcp/disabled" "${WCP_ROOT}/mnt/app/mhi2_wcp/disabled" \
+      "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" 2>/dev/null || {
+    echo 'MHI2 WCP ERROR: failed to remove disabled marker.'
     echo '----------------------------------------'
     echo '[FAILED] Operation failed. Press BACK to exit.'
     exit 1

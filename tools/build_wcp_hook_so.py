@@ -17,6 +17,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from p0916_arm_calls import Exec
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 
 def default_zig() -> str:
@@ -248,7 +249,15 @@ def compile_cached_codec_objs(repo: Path, zig: str, specs: list[tuple[Path, list
         return list(pool.map(ensure_one, specs))
 
 
-def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT) -> Path:
+def default_hook_path(profile: str = 'p0916') -> Path:
+    resolve_profile(profile)
+    if profile == 'p0916' or os.environ.get('WCP_BUILD_DIR'):
+        return HOOK_PATH
+    return BUILD_DIR / profile / 'libp0916_wcp_hook.so'
+
+
+def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT, *, profile: str = 'p0916') -> Path:
+    prof = resolve_profile(profile)
     repo = Path(__file__).resolve().parents[1]
     native = repo / 'native'
     exports_map = native / 'wcp_hook.exports.map'
@@ -266,6 +275,7 @@ def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT) -> Path:
         native / 'wcp_stock210_hook.c',
     ]
     own_incs = [
+        f'-D{prof.c_macro}=1',
         '-I', str(native),
         '-I', str(native / 'third_party' / 'opus' / 'include'),
     ]
@@ -300,7 +310,7 @@ def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT) -> Path:
 
     size, exports, undefs = verify_qnx65_so(out_path)
     raw = out_path.read_bytes()
-    print(f'PASS: Built {out_path} ({size} bytes, sha1={sha1(raw).hexdigest()}, sha256={sha256(raw).hexdigest()})')
+    print(f'PASS: Built {out_path} [profile={prof.name}] ({size} bytes, sha1={sha1(raw).hexdigest()}, sha256={sha256(raw).hexdigest()})')
     print(f'  QNX 6.5 ELF verified: 2 PT_LOAD, DT_HASH, zero DT_NEEDED/RELRO/TEXTREL/VERNEED')
     print(f'  Exports ({len(exports)}): {", ".join(exports)}')
     print(f'  Undefs ({len(undefs)}): {", ".join(undefs)}')
@@ -308,12 +318,13 @@ def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT) -> Path:
 
 
 def main():
-    default_out = HOOK_PATH
-    parser = argparse.ArgumentParser(description='Build and verify P0916 libp0916_wcp_hook.so')
-    parser.add_argument('--out', type=Path, default=default_out)
+    parser = argparse.ArgumentParser(description='Build and verify libp0916_wcp_hook.so')
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
+    parser.add_argument('--out', type=Path, default=None)
     parser.add_argument('--zig', default=ZIG_DEFAULT)
     args = parser.parse_args()
-    build_hook_so(args.out, args.zig)
+    out_path = args.out if args.out is not None else default_hook_path(args.profile)
+    build_hook_so(out_path, args.zig, profile=args.profile)
 
 
 if __name__ == '__main__':

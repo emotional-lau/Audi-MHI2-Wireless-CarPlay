@@ -2499,7 +2499,7 @@ static void auth_try_submit(void)
     }
     auth_zero_bytes(&auth_rt->evm_task, sizeof auth_rt->evm_task);
     auth_rt->evm_task.func = auth_on_worker_evm;
-    auth_rt->evm_task.priority = 1;
+    auth_rt->evm_task.priority = 2;
     auth_rt->evm_task.context = auth_rt;
 
     auth_zero_bytes(&auth_rt->timeout_timer, sizeof auth_rt->timeout_timer);

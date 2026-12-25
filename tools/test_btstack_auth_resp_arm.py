@@ -18,8 +18,102 @@ from unicorn.arm_const import (
 from build_btstack_probe import (
     EIR_SITE, PAGE, START_RESUME, START_SITE, STOP_SITES, STOCK_SHUTDOWN, align, read_segments,
 )
+from wcp_profiles import ALL_PROFILES, resolve_profile
 
 STOCK_LIBRARY = b'/eso/lib/libairplay.so'
+_ACTIVE_BT_PROFILE = 'p0916'
+
+BT_BLUESDK_ADDRS: dict[str, dict[str, int]] = {
+    'p0916': {
+        'bt_global_bdc_head': 0x2d65d4,
+        'RF_Register': 0x277a18,
+        'SDP_AddRecord': 0x207244,
+        'SDP_RemoveRecord': 0x2071c4,
+        'RF_Deregister': 0x2779b4,
+        'RF_Accept': 0x27733c,
+        'RF_Credit': 0x27715c,
+        'RF_MaxPayload': 0x277074,
+        'RF_Disconnect': 0x2773f8,
+        'ME_ForceDisconnectLinkWithReason': 0x1dd24c,
+        'RF_Send': 0x2771f8,
+        'CMGR_RegisterHandler': 0x243574,
+        'CMGR_DeregisterHandler': 0x243248,
+        'CMGR_CreateDataLink': 0x24352c,
+        'CMGR_RemoveDataLink': 0x243160,
+        'CMGR_GetRemoteDevice': 0x242670,
+        'ME_FindDevice': 0x1da914,
+        'SDP_Query': 0x1d0c08,
+        'OS_LockStack': 0x27a12c,
+        'OS_UnlockStack': 0x27a0a0,
+        'RF_OpenClientChannel': 0x2774c4,
+        'EIR_Refresh': 0x1db4c8,
+        'ME_ReadLocalBdAddr': 0x1db6c8,
+        'EVM_ScheduleTask': 0x1e4cf4,
+        'EVM_StartTimer': 0x1e4f10,
+        'EVM_CancelTimer': 0x1e4bdc,
+    },
+    'k0730_052prod': {
+        'bt_global_bdc_head': 0x2db164,
+        'RF_Register': 0x27c054,
+        'SDP_AddRecord': 0x20adbc,
+        'SDP_RemoveRecord': 0x20ad3c,
+        'RF_Deregister': 0x27bff0,
+        'RF_Accept': 0x27b978,
+        'RF_Credit': 0x27b798,
+        'RF_MaxPayload': 0x27b6b0,
+        'RF_Disconnect': 0x27ba34,
+        'ME_ForceDisconnectLinkWithReason': 0x1e0dc4,
+        'RF_Send': 0x27b834,
+        'CMGR_RegisterHandler': 0x247bc4,
+        'CMGR_DeregisterHandler': 0x247898,
+        'CMGR_CreateDataLink': 0x247b7c,
+        'CMGR_RemoveDataLink': 0x2477b0,
+        'CMGR_GetRemoteDevice': 0x246cc0,
+        'ME_FindDevice': 0x1de48c,
+        'SDP_Query': 0x1d4798,
+        'OS_LockStack': 0x27e55c,
+        'OS_UnlockStack': 0x27e4d0,
+        'RF_OpenClientChannel': 0x27bb00,
+        'EIR_Refresh': 0x1df040,
+        'ME_ReadLocalBdAddr': 0x1df240,
+        'EVM_ScheduleTask': 0x1e886c,
+        'EVM_StartTimer': 0x1e8a88,
+        'EVM_CancelTimer': 0x1e8754,
+    },
+}
+
+
+def set_active_bt_profile(profile: str) -> str:
+    global _ACTIVE_BT_PROFILE
+    resolve_profile(profile)
+    prev = _ACTIVE_BT_PROFILE
+    _ACTIVE_BT_PROFILE = profile
+    return prev
+
+
+def get_bt_test_addrs(profile: str) -> dict:
+    bt = resolve_profile(profile).bt
+    sdk = BT_BLUESDK_ADDRS[profile]
+    addr_to_sym: dict[int, str] = {}
+    for va, sym in bt.stock_plt.items():
+        addr_to_sym[va] = sym
+    addr_to_sym[bt.trace_write_plt] = 'write'
+    addr_to_sym[bt.discovery_unlink_plt] = 'unlink'
+    for va, sym in bt.auth_resp_plt.items():
+        addr_to_sym[va] = sym
+    for sym, va in sdk.items():
+        if sym != 'bt_global_bdc_head':
+            addr_to_sym[va] = sym
+    addr_to_sym[bt.stock_shutdown] = 'stock_shutdown'
+    return {
+        'start_site': bt.start_site,
+        'start_resume': bt.start_resume,
+        'stop_sites': bt.stop_sites,
+        'stock_shutdown': bt.stock_shutdown,
+        'eir_site': bt.eir_site,
+        'bdc_head': sdk['bt_global_bdc_head'],
+        'addr_to_sym': addr_to_sym,
+    }
 
 
 REGISTERS = (
@@ -378,7 +472,16 @@ class SharedSignRunner:
 
 class BtstackAuthFixture:
     def __init__(self, candidate, fake_cert, *, rfcomm_mtu=48, peer_receive_limit=2048,
-                 signer_bytes=None, expected_sig=None, on_usleep=None):
+                 signer_bytes=None, expected_sig=None, on_usleep=None, profile=None):
+        self.profile = profile if profile is not None else _ACTIVE_BT_PROFILE
+        bt_addrs = get_bt_test_addrs(self.profile)
+        self.start_site = bt_addrs['start_site']
+        self.start_resume = bt_addrs['start_resume']
+        self.stop_sites = bt_addrs['stop_sites']
+        self.stock_shutdown = bt_addrs['stock_shutdown']
+        self.eir_site = bt_addrs['eir_site']
+        self.bdc_head = bt_addrs['bdc_head']
+        self.addr_to_sym = bt_addrs['addr_to_sym']
         self.candidate = candidate
         self.expected_peer = extract_expected_peer(candidate) or bytes.fromhex('112233445566')
         self.rfcomm_mtu = max(rfcomm_mtu, 320)
@@ -469,19 +572,20 @@ class BtstackAuthFixture:
         self.arm.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.check_alignment)
 
     def _sync_bdc_list(self):
+        bdc_head = self.bdc_head
         entries = list(self.bdc_peers)
         if not entries and self.me_acl_up:
             entries = [(PEER_OBJ, self.peer_data)]
         if not entries:
-            self.arm.mem_write(BT_GLOBAL_BDC_HEAD, struct.pack('<II', BT_GLOBAL_BDC_HEAD, BT_GLOBAL_BDC_HEAD))
+            self.arm.mem_write(bdc_head, struct.pack('<II', bdc_head, bdc_head))
             return
         nodes = [BDC_LIST_BASE + i * 0x40 for i in range(len(entries))]
-        self.arm.mem_write(BT_GLOBAL_BDC_HEAD, struct.pack('<II', nodes[0], nodes[-1]))
+        self.arm.mem_write(bdc_head, struct.pack('<II', nodes[0], nodes[-1]))
         for idx, (rem_addr, pdata) in enumerate(entries):
             self.arm.mem_write(rem_addr, bytes(pdata))
             node = nodes[idx]
-            flink = nodes[idx + 1] if idx + 1 < len(nodes) else BT_GLOBAL_BDC_HEAD
-            blink = nodes[idx - 1] if idx > 0 else BT_GLOBAL_BDC_HEAD
+            flink = nodes[idx + 1] if idx + 1 < len(nodes) else bdc_head
+            blink = nodes[idx - 1] if idx > 0 else bdc_head
             self.arm.mem_write(node, b'\x00' * 0x40)
             self.arm.mem_write(node, struct.pack('<II', flink, blink))
             self.arm.mem_write(node + 0x2c, struct.pack('<I', rem_addr))
@@ -506,8 +610,11 @@ class BtstackAuthFixture:
         if addr == self.stop_at:
             arm.emu_stop()
             return
+        sym = self.addr_to_sym.get(addr)
+        if sym is None:
+            return
         r0, r1, r2, r3 = (arm.reg_read(r) for r in REGISTERS[:4])
-        if addr == 0x117948:  # open64
+        if sym == 'open64':
             assert self.stack_lock_depth == 0, 'open64 called under OS_LockStack'
             path = read_cstr(arm, r0)
             if r1 == 0x89:
@@ -533,26 +640,26 @@ class BtstackAuthFixture:
                 self.ret(fd)
             else:
                 raise AssertionError(f'unexpected open64 flags {r1:#x} path={path}')
-        elif addr == 0x117168:  # read
+        elif sym == 'read':
             entry = self.fds[r0]
             data = self.files[entry[0]]
             chunk = bytes(data[entry[2]:entry[2] + r2])
             arm.mem_write(r1, chunk)
             entry[2] += len(chunk)
             self.ret(len(chunk))
-        elif addr == 0x11739c:  # write
+        elif sym == 'write':
             assert self.stack_lock_depth == 0, 'write called under OS_LockStack'
             entry = self.fds[r0]
             chunk = bytes(arm.mem_read(r1, r2))
             self.files[entry[0]].extend(chunk)
             self.ret(len(chunk))
-        elif addr == 0x117444:  # close
+        elif sym == 'close':
             del self.fds[r0]
             self.ret(0)
-        elif addr == 0x11763c:  # unlink
+        elif sym == 'unlink':
             path = read_cstr(arm, r0)
             self.ret(0 if self.files.pop(path, None) is not None else -1)
-        elif addr == 0x116e14:  # usleep
+        elif sym == 'usleep':
             self.worker_sleep_count += 1
             if self.signer is not None:
                 self.signer.step()
@@ -560,7 +667,7 @@ class BtstackAuthFixture:
                 self.on_usleep(self, self.worker_sleep_count)
             assert self.worker_sleep_count < 200, 'worker polling loop did not finish'
             self.ret(0)
-        elif addr == 0x116fe8:  # malloc
+        elif sym == 'malloc':
             self.malloc_calls += 1
             if self.malloc_fail_at is not None and self.malloc_calls == self.malloc_fail_at:
                 self.ret(0)
@@ -572,7 +679,7 @@ class BtstackAuthFixture:
             self.allocs.add(ptr)
             self.alloc_sizes[ptr] = r0
             self.ret(ptr)
-        elif addr == 0x1179d8:  # free
+        elif sym == 'free':
             if r0 != 0:
                 assert r0 in self.allocs
                 self.allocs.remove(r0)
@@ -580,7 +687,7 @@ class BtstackAuthFixture:
                 arm.mem_write(r0, b'\xdd' * sz)
                 self.freed_ranges.append((r0, r0 + sz))
             self.ret(0)
-        elif addr == 0x117390:  # pthread_create
+        elif sym == 'pthread_create':
             if self.spawn_fail:
                 self.ret(11)
             else:
@@ -589,49 +696,49 @@ class BtstackAuthFixture:
                 arm.mem_write(r0, struct.pack('<I', tid))
                 self.pending_worker = (tid, r2, r3)
                 self.ret(0)
-        elif addr == 0x117bdc:  # pthread_join
+        elif sym == 'pthread_join':
             self.joined_tids.append(r0)
             if r1 != 0:
                 arm.mem_write(r1, struct.pack('<I', 0))
             self.ret(0)
-        elif addr == 0x277a18:  # RF_Register
+        elif sym == 'RF_Register':
             assert r0 != 0 and (r0 & 3) == 0
             assert self.listener is None and r2 == 0
             arm.mem_write(r1, b'\x04')
             self.listener = r0
             self.ret(0)
-        elif addr == 0x207244:  # SDP_AddRecord
+        elif sym == 'SDP_AddRecord':
             assert r0 != 0 and (r0 & 3) == 0
             arm.mem_write(r0 + 0x18, b'\x11\x22\x33\x44')
             self.records.append(r0)
             self.ret(0)
-        elif addr == 0x2071c4:  # SDP_RemoveRecord
+        elif sym == 'SDP_RemoveRecord':
             assert r0 in self.records
             self.records.remove(r0)
             self.ret(0)
-        elif addr == 0x2779b4:  # RF_Deregister
+        elif sym == 'RF_Deregister':
             assert self.listener == r0 and arm.mem_read(r1, 1) == b'\x04'
             self.listener = None
             self.ret(0)
-        elif addr == 0x27733c:  # RF_Accept
+        elif sym == 'RF_Accept':
             assert self.listener == r0 and r1 == 1
             self.ret(2)
-        elif addr == 0x27715c:  # RF_Credit
+        elif sym == 'RF_Credit':
             assert r0 in (self.listener, self.client_channel)
             self.channel_credits += r1
             self.ret(0)
-        elif addr == 0x277074:  # RF_MaxPayload
+        elif sym == 'RF_MaxPayload':
             assert r0 in (self.listener, self.client_channel)
             self.ret(self.rfcomm_mtu)
-        elif addr == 0x2773f8:  # RF_Disconnect
+        elif sym == 'RF_Disconnect':
             assert r0 in (self.listener, self.client_channel)
             self.disconnect_calls += 1
             self.ret(2)
-        elif addr == 0x1dd24c:  # ME_ForceDisconnectLinkWithReason
+        elif sym == 'ME_ForceDisconnectLinkWithReason':
             assert r0 == 0 and r1 == PEER_OBJ and r2 == 0x13 and r3 == 1
             self.acl_disconnect_calls.append((r0, r1, r2, r3))
             self.ret(2)
-        elif addr == 0x2771f8:  # RF_Send
+        elif sym == 'RF_Send':
             assert self.stack_lock_depth == 0, 'RF_Send called under OS_LockStack'
             assert r0 in (self.listener, self.client_channel)
             assert (r0 & 3) == 0 and r1 != 0 and (r1 & 3) == 0
@@ -645,20 +752,20 @@ class BtstackAuthFixture:
             self.inflight_tx.append((r0, r1, data_ptr, length))
             self.tx_bytes.extend(payload)
             self.ret(2)
-        elif addr == 0x243574:  # CMGR_RegisterHandler
+        elif sym == 'CMGR_RegisterHandler':
             assert r0 != 0 and (r0 & 7) == 0 and r1 != 0, f'CMGR handler unaligned: {r0:#x}'
             self.cmgr_handler = r0
             self.cmgr_cb = r1
             self.last_cmgr_handler = r0
             self.last_cmgr_cb = r1
             self.ret(0)
-        elif addr == 0x243248:  # CMGR_DeregisterHandler
+        elif sym == 'CMGR_DeregisterHandler':
             assert (r0 & 7) == 0
             assert self.cmgr_handler == r0
             self.cmgr_handler = None
             self.cmgr_cb = 0
             self.ret(0)
-        elif addr == 0x24352c:  # CMGR_CreateDataLink
+        elif sym == 'CMGR_CreateDataLink':
             assert self.stack_lock_depth == 0, 'CMGR_CreateDataLink called under OS_LockStack'
             assert (r0 & 7) == 0
             assert self.cmgr_handler == r0
@@ -669,17 +776,17 @@ class BtstackAuthFixture:
                 arm.mem_write(PEER_OBJ, bytes(self.peer_data))
                 arm.mem_write(BDC_OBJ + 0x2c, struct.pack('<I', PEER_OBJ))
             self.ret(self.cmgr_create_rc)
-        elif addr == 0x243160:  # CMGR_RemoveDataLink
+        elif sym == 'CMGR_RemoveDataLink':
             assert (r0 & 7) == 0
             assert self.cmgr_handler == r0
             self.cmgr_remove_calls += 1
             self.cmgr_link_held = False
             self.ret(0)
-        elif addr == 0x242670:  # CMGR_GetRemoteDevice
+        elif sym == 'CMGR_GetRemoteDevice':
             assert (r0 & 7) == 0
             assert self.cmgr_handler == r0
             self.ret(PEER_OBJ if self.cmgr_link_held else 0)
-        elif addr == 0x1da914:  # ME_FindDevice
+        elif sym == 'ME_FindDevice':
             assert bytes(arm.mem_read(r0, 7)) == bytes(reversed(self.expected_peer)) + b'\x20'
             if self.me_acl_up:
                 arm.mem_write(PEER_OBJ, bytes(self.peer_data))
@@ -687,23 +794,23 @@ class BtstackAuthFixture:
                 self.ret(BDC_OBJ)
             else:
                 self.ret(0)
-        elif addr == 0x1d0c08:  # SDP_Query
+        elif sym == 'SDP_Query':
             assert self.stack_lock_depth == 0, 'SDP_Query called under OS_LockStack'
             assert r0 != 0 and (r0 & 7) == 0, f'SDP token unaligned: {r0:#x}'
             tok = r0
             rem_dev, qtype, parms, plen, cb = struct.unpack('<IB3xIH2xI', arm.mem_read(tok + 8, 20))
             self.sdp_queries.append((tok, rem_dev, qtype, bytes(arm.mem_read(parms, plen)), cb, r1))
             self.ret(self.sdp_rc)
-        elif addr == 0x27a12c:  # OS_LockStack
+        elif sym == 'OS_LockStack':
             if self.stack_lock_depth == 0:
                 self._sync_bdc_list()
             self.stack_lock_depth += 1
             self.ret(0)
-        elif addr == 0x27a0a0:  # OS_UnlockStack
+        elif sym == 'OS_UnlockStack':
             assert self.stack_lock_depth > 0, 'unbalanced OS_UnlockStack'
             self.stack_lock_depth -= 1
             self.ret(0)
-        elif addr == 0x2774c4:  # RF_OpenClientChannel
+        elif sym == 'RF_OpenClientChannel':
             assert 1 <= r1 <= 30 and r2 != 0 and r3 == 7
             assert (r2 & 7) == 0, f'RF channel unaligned: {r2:#x}'
             cb = self.u32(r2 + 8)
@@ -715,28 +822,32 @@ class BtstackAuthFixture:
                 self.client_bound = True
                 arm.mem_write(r2 + 0x64, struct.pack('<II', r2 + 0x64, r2 + 0x64))
             self.ret(self.rf_open_rc)
-        elif addr == 0x1db4c8:  # EIR_Refresh
+        elif sym == 'EIR_Refresh':
             self.ret(0)
-        elif addr == 0x1db6c8:  # ME_ReadLocalBdAddr(BD_ADDR *out_lsb)
+        elif sym == 'ME_ReadLocalBdAddr':
             self.me_read_local_calls += 1
             if self.local_bt_rc == 0:
                 arm.mem_write(r0, bytes(reversed(self.local_bt_msb)))
             self.ret(self.local_bt_rc)
-        elif addr == 0x1e4cf4:  # EVM_ScheduleTask
+        elif sym == 'EVM_ScheduleTask':
             assert r0 != 0 and (r0 & 3) == 0
             func = self.u32(r0 + 0x10)
+            priority = arm.mem_read(r0 + 0x14, 1)[0]
+            assert priority in (2, 3, 4), (
+                f'unexpected EVM_ScheduleTask priority={priority} (1 triggers stock MoveList race)'
+            )
             self.scheduled_tasks.append((func, r0))
             self.ret(0)
-        elif addr == 0x1e4f10:  # EVM_StartTimer
+        elif sym == 'EVM_StartTimer':
             assert r0 != 0 and (r0 & 3) == 0
             func = self.u32(r0 + 0x0c)
             self.active_timers[r0] = (r1, func)
             self.ret(0)
-        elif addr == 0x1e4bdc:  # EVM_CancelTimer
+        elif sym == 'EVM_CancelTimer':
             assert r0 != 0 and (r0 & 3) == 0
             self.active_timers.pop(r0, None)
             self.ret(0)
-        elif addr == STOCK_SHUTDOWN:
+        elif sym == 'stock_shutdown':
             assert self.snapshot() == self.shutdown_state
             arm.reg_write(UC_ARM_REG_PC, arm.reg_read(UC_ARM_REG_LR))
 
@@ -768,11 +879,12 @@ class BtstackAuthFixture:
 
     def start(self):
         self.arm.mem_write(OWNER + 0x1b0, b'\x00')
-        self.run_hook(START_SITE, START_RESUME)
+        self.run_hook(self.start_site, self.start_resume)
         assert self.arm.mem_read(OWNER + 0x1b0, 1) == b'\x01'
 
-    def stop(self, site=STOP_SITES[0]):
-        self.run_hook(site, site + 4, stop=True)
+    def stop(self, site=None):
+        target = self.stop_sites[0] if site is None else site
+        self.run_hook(target, target + 4, stop=True)
         assert self.stack_lock_depth == 0, 'OS_LockStack leaked across stop'
 
     def connect(self):
@@ -1012,7 +1124,7 @@ def assert_no_secrets(fixture, fake_cert, challenge, expected_sig):
 
 
 def finish_and_check_cleanup(fixture, *, allow_unjoined=False, teardown=True):
-    fixture.stop(STOP_SITES[1])
+    fixture.stop(fixture.stop_sites[1])
     if teardown:
         fixture.simulate_stock_rf_teardown()
     assert not fixture.records and fixture.listener is None
@@ -1033,7 +1145,15 @@ def finish_and_check_cleanup(fixture, *, allow_unjoined=False, teardown=True):
         assert 'P0916_MFI_SIGNER_HELPER_STOPPED\n' in ''.join(fixture.signer.logs)
 
 
-def verify_all(candidate, signer_bytes=None):
+def verify_all(candidate, signer_bytes=None, profile='p0916'):
+    prev_profile = set_active_bt_profile(profile)
+    try:
+        _verify_all_impl(candidate, signer_bytes=signer_bytes, profile=profile)
+    finally:
+        set_active_bt_profile(prev_profile)
+
+
+def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     fake_cert = bytes((i * 7 + 3) & 0xff for i in range(908))
     challenge = bytes(range(10, 30))
     expected_sig = bytes((255 - (i * 3)) & 0xff for i in range(128))
@@ -1209,7 +1329,7 @@ def verify_all(candidate, signer_bytes=None):
     f = BtstackAuthFixture(candidate, fake_cert)
     f.start()
     f.arm.mem_write(OWNER + 0x31c, b'\x00' * 240)
-    f.run_hook(EIR_SITE, EIR_SITE + 4, eir=True)
+    f.run_hook(f.eir_site, f.eir_site + 4, eir=True)
     assert f.arm.mem_read(OWNER + 0x40c, 1) == b'\x12'
     assert 'P0916_CARPLAY_EIR_BUILT\n' in f.logs()
     assert_no_secrets(f, fake_cert, challenge, expected_sig)
@@ -1226,7 +1346,7 @@ def verify_all(candidate, signer_bytes=None):
         assert WCP_BT_MAC_PATH not in f.files
         assert not f.records and f.listener is None
         assert not f.allocs, f'leaked heap allocs on OOM fail_at={fail_at}: {f.allocs}'
-        f.stop(STOP_SITES[1])
+        f.stop(f.stop_sites[1])
         assert not f.allocs
 
     # 11. ME_ReadLocalBdAddr lazy retry + persistent failure guard
@@ -1278,12 +1398,13 @@ def verify_all(candidate, signer_bytes=None):
     finish_and_check_cleanup(f)
 
     mode_label = 'coupled mfi_signer + btstack' if signer_bytes is not None else 'btstack (mocked IPC)'
-    print(f'PASS: All 11 full-session & fault-injection ARM Unicorn scenarios passed ({mode_label}).')
+    print(f'PASS: [{profile}] All 11 full-session & fault-injection ARM Unicorn scenarios passed ({mode_label}).')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path)
+    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
     parser.add_argument('--signer', type=Path, help='optional mfi_signer for coupled end-to-end IPC check')
     args = parser.parse_args()
-    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None)
+    verify_all(args.candidate.read_bytes(), args.signer.read_bytes() if args.signer else None, profile=args.profile)

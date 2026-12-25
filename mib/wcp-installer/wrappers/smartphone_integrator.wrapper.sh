@@ -7,8 +7,8 @@ fi
 export LC_ALL PATH
 WCP_ROOT=${WCP_ROOT:-}
 ORIG="${WCP_ROOT}/mnt/app/eso/bin/apps/smartphone_integrator.orig"
-TARGET="${WCP_ROOT}/mnt/app/p0916_wcp/bin/smartphone_integrator"
-PREP="${WCP_ROOT}/mnt/app/p0916_wcp/wcp_prep_ram.sh"
+TARGET="${WCP_ROOT}/mnt/app/mhi2_wcp/bin/smartphone_integrator"
+PREP="${WCP_ROOT}/mnt/app/mhi2_wcp/wcp_prep_ram.sh"
 RAM="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
 wlog() {
@@ -22,12 +22,14 @@ if [ -r "${WCP_ROOT}/dev/ooc/startup" ] && [ "$(cat "${WCP_ROOT}/dev/ooc/startup
     wlog 'smartphone_integrator: fallback_orig reason=ooc_not_normal'
     exec "$ORIG" "$@"
 fi
-if [ -e "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" ] || [ -e "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" ]; then
+if [ -e "${WCP_ROOT}/mnt/ota/mhi2_wcp/disabled" ] || [ -e "${WCP_ROOT}/mnt/app/mhi2_wcp/disabled" ] || \
+   [ -e "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" ] || [ -e "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" ]; then
     wlog 'smartphone_integrator: fallback_orig reason=disabled'
     exec "$ORIG" "$@"
 fi
 for d in sda0 sda1 usb0 usb1; do
-    if [ -e "${WCP_ROOT}/fs/$d/p0916_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/P0916_WCP_DISABLE" ]; then
+    if [ -e "${WCP_ROOT}/fs/$d/mhi2_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/MHI2_WCP_DISABLE" ] || \
+       [ -e "${WCP_ROOT}/fs/$d/p0916_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/P0916_WCP_DISABLE" ]; then
         wlog "smartphone_integrator: fallback_orig reason=ext_disable_$d"
         exec "$ORIG" "$@"
     fi

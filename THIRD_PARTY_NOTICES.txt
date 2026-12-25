@@ -1,6 +1,6 @@
 ================================================================================
 THIRD-PARTY NOTICES AND LICENSE ATTRIBUTION
-Audi MHI2 CN P0916 Native Wireless CarPlay
+Audi MHI2 Wireless CarPlay
 ================================================================================
 
 1. Project License & Free Open-Source Notice

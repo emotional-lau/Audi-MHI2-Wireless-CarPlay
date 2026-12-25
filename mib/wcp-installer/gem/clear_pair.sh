@@ -7,9 +7,9 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
-echo '=== P0916 Native Wireless CarPlay - Clear Pairing ==='
+echo '=== MHI2 Wireless CarPlay - Clear Pairing ==='
 echo 'Running: checking existing pairing store ...'
-pair_dir="${WCP_ROOT}/mnt/ota/p0916_wcp/pair"
+pair_dir="${WCP_ROOT}/mnt/ota/mhi2_wcp/pair"
 ram_dir="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
 sd_dir=
@@ -31,7 +31,7 @@ done
 bak_msg=none
 echo 'Running: backing up to SD (if inserted) and clearing ...'
 if [ "$has_pair_files" = yes ] && [ -n "$sd_dir" ]; then
-    bak_root="$sd_dir/P0916_WCP_PAIR_BAK"
+    bak_root="$sd_dir/MHI2_WCP_PAIR_BAK"
     if [ ! -d "$bak_root" ]; then
         mkdir -p "$bak_root" 2>/dev/null || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
