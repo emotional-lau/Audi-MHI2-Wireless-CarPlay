@@ -15,7 +15,7 @@ from wcp_profiles import ALL_PROFILES, resolve_profile
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_SRC = REPO_ROOT / 'mib' / 'wcp-installer'
 VALID_ACTIONS = ('CHECK', 'INSTALL', 'RESTORE', 'STATUS', 'DUMP')
-BUNDLE_MARKER = '.p0916_wcp_bundle'
+BUNDLE_MARKER = '.mhi2_wcp_bundle'
 MANIFEST_PIN = b'EXPECTED_MANIFEST_SHA1=UNSTAGED\n'
 # Match words separated by spaces, underscores or hyphens, including marker values.
 # The existing RAM path and low-level event names are part of the runtime interface.
@@ -32,7 +32,7 @@ def check_release_labels(rel: str, raw: bytes) -> None:
 
 # Reviewed inputs only. Never derive the allowlist from files supplied on the CLI.
 BINARY_SHA1 = {
-    'payload/btstack.wcpatch': '18f44013619bd101f5dbad0b6df07084dcbef0eb',
+    'payload/btstack.wcpatch': 'a653603a3efb01ada6bb4d0c6c31be1276c90714',
     'payload/smartphone_integrator.wcpatch': '1cad04604d2d503e226f3ea7189c3c9ded66c0ee',
     'payload/connectionmanager.wcpatch': 'e72ca18d6ee0d36e1e0e6c4a2aaf65782ad88dc2',
     'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
@@ -45,7 +45,7 @@ BINARY_SHA1 = {
 PROFILE_BINARY_SHA1: dict[str, dict[str, str]] = {
     'p0916': BINARY_SHA1,
     'k0730_052prod': {
-        'payload/btstack.wcpatch': 'b9ff066d4d91be595b16944e56c6d4e28aed6f58',
+        'payload/btstack.wcpatch': '40709cffa54a6314f671e52efd462e007a9d73e7',
         'payload/smartphone_integrator.wcpatch': '3cbca8d6c2830960272c2cfa10f942c0b15acae4',
         'payload/connectionmanager.wcpatch': '59fa6396694f5d930b9104a8afca9cea4367c61e',
         'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
@@ -74,6 +74,16 @@ PROFILE_BINARY_SHA1: dict[str, dict[str, str]] = {
         'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
         'payload/libp0916_wcp_hook.so': '83c849946a3b1bbff86f8977196436c681311715',
     },
+    'au57x_k1006_2': {
+        'payload/btstack.wcpatch': '986e4d3e5d91bbc65821b08bf051f6f7047b44ed',
+        'payload/smartphone_integrator.wcpatch': 'f6457ba88c82244ed93762c7abdecb0cebf2c919',
+        'payload/connectionmanager.wcpatch': 'fb3726f6589ccc17b84fc0e2fad62de67a6878e3',
+        'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
+        'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
+        'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
+        'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
+        'payload/libp0916_wcp_hook.so': 'c7edd11095a112ac4465273ece7b55fd54ad0f90',
+    },
 }
 
 PROFILE_ALLOWED_TRAINS: dict[str, str] = {
@@ -81,6 +91,7 @@ PROFILE_ALLOWED_TRAINS: dict[str, str] = {
     'k0730_052prod': 'MHI2_CN_AUG22_K0730',
     'au57x_k3663': 'MHI2_ER_AU57x_K3663_1 MHI2_ER_AU57x_K3663',
     'aug22_mu1438': 'MHI2_ER_AUG22_K3346 MHI2_ER_AUG22_K3344',
+    'au57x_k1006_2': 'MHI2_CN_AU57x_K1006_2',
 }
 
 
@@ -98,7 +109,7 @@ def _replace_installer_line(installer: bytes, key: str, value: str) -> bytes:
 TEXT_FILES = (
     'wrappers/btstack.wrapper.sh', 'wrappers/smartphone_integrator.wrapper.sh',
     'wrappers/connectionmanager.wrapper.sh', 'runtime/wcp_prep_ram.sh', 'runtime/wcp_daemon.sh',
-    'gem/y_p0916_wcp.esd', 'gem/status.sh', 'gem/enable.sh', 'gem/disable.sh',
+    'gem/y_mhi2_wcp.esd', 'gem/status.sh', 'gem/enable.sh', 'gem/disable.sh',
     'gem/export_logs.sh', 'gem/clear_pair.sh',
 )
 ALLOWED_BUNDLE_ENTRIES = {
@@ -111,12 +122,19 @@ ALLOWED_BUNDLE_ENTRIES = {
     'runtime',
     'gem',
     BUNDLE_MARKER,
+    '.p0916_wcp_bundle',
 }
 PROTECTED_NAMES = {
     'p0916_wcp_pair',
     'p0916_wcp_backup',
     'p0916_wcp_logs',
     'p0916_diag',
+    'mhi2_wcp_pair',
+    'mhi2_wcp_backup',
+    'mhi2_wcp_logs',
+    'mhi2_wcp_diag',
+    'mhi2_wcp_cores',
+    'mhi2_wcp_pair_bak',
     'p0916-public',
     'local',
     'native',
@@ -140,7 +158,9 @@ def validate_safe_out_dir(out_dir: Path) -> None:
         or resolved == Path.home().resolve()
         or resolved.name.lower() in PROTECTED_NAMES
         or any(part.lower() in {'p0916_wcp_pair', 'p0916_wcp_backup', 'p0916_wcp_logs',
-                                 'p0916_diag', 'p0916-public', 'p0916-wiki'} for part in resolved.parts)
+                                 'p0916_diag', 'mhi2_wcp_pair', 'mhi2_wcp_backup',
+                                 'mhi2_wcp_logs', 'mhi2_wcp_diag', 'mhi2_wcp_cores',
+                                 'mhi2_wcp_pair_bak', 'p0916-public', 'p0916-wiki'} for part in resolved.parts)
     ):
         raise ValueError(f'Refusing protected output path: {out_dir}')
     if out_dir.exists():
@@ -210,7 +230,7 @@ def stage_bundle(out_dir: Path, *, action='CHECK', patch_dir=None,
     files['wcp_installer.sh'] = installer.replace(
         MANIFEST_PIN, f'EXPECTED_MANIFEST_SHA1={sha1_bytes(manifest)}\n'.encode('ascii'))
     files['ACTION.txt'] = f'{action}\n'.encode('ascii')
-    files[BUNDLE_MARKER] = b'p0916_wcp_bundle\n'
+    files[BUNDLE_MARKER] = b'mhi2_wcp_bundle\n'
 
     # The menu entry is distributed separately, outside the manifest.
     check_release_labels('custom.sh', read_lf_checked(PKG_SRC / 'custom.sh'))

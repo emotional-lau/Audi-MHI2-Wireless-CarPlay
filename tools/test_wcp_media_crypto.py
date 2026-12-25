@@ -60,11 +60,17 @@ HOOK_ABI_ADDRS: dict[str, dict[str, int]] = {
         'new_mgr_ret': 0x1248f8,
         'si_state_cb_addr': 0x147460,
     },
+    'au57x_k1006_2': {
+        'iface_ret': 0x15de24,
+        'si_sharedptr_ret': 0x166e10,
+        'mgr_size': 0x580,
+        'dims_off': 0x268,
+    },
 }
 
 
 def verify_airplay_fingerprints(native: Path, stock_airplay: Path, profile: str) -> None:
-    header = native / ('p0916_stock210_fp.h' if profile == 'p0916' else f'profiles/wcp_profile_{profile}.h')
+    header = native / ('p0916_stock210_fp.h' if profile in ('p0916', 'au57x_k1006_2') else f'profiles/wcp_profile_{profile}.h')
     text = header.read_text(encoding='utf-8')
     entries = re.findall(r'\{\s*(0x[0-9a-fA-F]+)u\s*,\s*\{([^}]+)\}\s*\}', text)
     assert len(entries) == 23, f'expected 23 fingerprints in {header.name}, got {len(entries)}'
@@ -803,6 +809,11 @@ int arm_hook_abi_selftest(void) {
         WCP_CP210_SESS_EVENT_CLIENT != 0x2b8u || WCP_CP210_SESS_MAIN_AUDIO != 0x2c8u ||
         WCP_CP210_SESS_ALT_AUDIO != 0xb48u || WCP_CP210_SESS_TIMING_FD != 0x13ccu ||
         WCP_CP210_SESS_SCREEN != 0x140cu || WCP_CP210_SCREEN_AES_VALID != 0x1ecu)
+        return -20;
+#elif defined(WCP_PROFILE_AU57X_K1006_2)
+    if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||
+        WCP_DIO_IFACE_RET != 0x15de24u || WCP_DIO_SI_INIT_SHAREDPTR_RET != 0x166e10u ||
+        WCP_DIO_SI_NOTIFY_DIRECT_CB != 0)
         return -20;
 #else
     if (WCP_DIO_MGR_SIZE != 0x580u || WCP_DIO_DIMS_OFFSET != 0x268u ||

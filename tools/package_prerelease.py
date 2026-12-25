@@ -47,6 +47,11 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
         'zip_dt': (2026, 12, 25, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AUG22_MU1438.txt',
     },
+    'au57x_k1006_2': {
+        'version': 'au57x-k1006_2-test1',
+        'zip_dt': (2026, 12, 25, 0, 0, 0),
+        'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AU57X_K1006_2.txt',
+    },
 }
 
 TEXT_ARCHIVE_FILES = {
@@ -55,18 +60,18 @@ TEXT_ARCHIVE_FILES = {
     'THIRD_PARTY_NOTICES.txt',
     'SHA256SUMS.txt',
     'mod/custom.sh',
-    'mod/wcp_p0916/ACTION.txt',
-    'mod/wcp_p0916/.p0916_wcp_bundle',
-    'mod/wcp_p0916/manifest.txt',
-    'mod/wcp_p0916/wcp_installer.sh',
-} | {f'mod/wcp_p0916/{rel}' for rel in stager.TEXT_FILES}
+    'mod/mhi2_wcp/ACTION.txt',
+    'mod/mhi2_wcp/.mhi2_wcp_bundle',
+    'mod/mhi2_wcp/manifest.txt',
+    'mod/mhi2_wcp/wcp_installer.sh',
+} | {f'mod/mhi2_wcp/{rel}' for rel in stager.TEXT_FILES}
 
 APPROVED_ARCHIVE_ELFS = {
-    'mod/wcp_p0916/tools/wcp_patch',
-    'mod/wcp_p0916/payload/mfi_cert',
-    'mod/wcp_p0916/payload/mfi_signer',
-    'mod/wcp_p0916/payload/wcp_wifi_cfg',
-    'mod/wcp_p0916/payload/libp0916_wcp_hook.so',
+    'mod/mhi2_wcp/tools/wcp_patch',
+    'mod/mhi2_wcp/payload/mfi_cert',
+    'mod/mhi2_wcp/payload/mfi_signer',
+    'mod/mhi2_wcp/payload/wcp_wifi_cfg',
+    'mod/mhi2_wcp/payload/libp0916_wcp_hook.so',
 }
 
 EXPECTED_ARCHIVE_PATHS = {
@@ -75,12 +80,12 @@ EXPECTED_ARCHIVE_PATHS = {
     'THIRD_PARTY_NOTICES.txt',
     'SHA256SUMS.txt',
     'mod/custom.sh',
-    'mod/wcp_p0916/ACTION.txt',
-    'mod/wcp_p0916/.p0916_wcp_bundle',
-    'mod/wcp_p0916/manifest.txt',
-    'mod/wcp_p0916/wcp_installer.sh',
-    *(f'mod/wcp_p0916/{rel}' for rel in stager.BINARY_SHA1),
-    *(f'mod/wcp_p0916/{rel}' for rel in stager.TEXT_FILES),
+    'mod/mhi2_wcp/ACTION.txt',
+    'mod/mhi2_wcp/.mhi2_wcp_bundle',
+    'mod/mhi2_wcp/manifest.txt',
+    'mod/mhi2_wcp/wcp_installer.sh',
+    *(f'mod/mhi2_wcp/{rel}' for rel in stager.BINARY_SHA1),
+    *(f'mod/mhi2_wcp/{rel}' for rel in stager.TEXT_FILES),
 }
 
 FORBIDDEN_PATH_TOKENS = (
@@ -97,7 +102,7 @@ FORBIDDEN_PATH_TOKENS = (
 UUID_RE = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.IGNORECASE)
 MAC_RE = re.compile(r'\b(?:[0-9a-f]{2}[:\-]){5}[0-9a-f]{2}\b', re.IGNORECASE)
 ALLOWED_VIRTUAL_MAC_BY_FILE = {
-    'mod/wcp_p0916/payload/smartphone_integrator.wcpatch': {'00:00:00:00:57:00'},
+    'mod/mhi2_wcp/payload/smartphone_integrator.wcpatch': {'00:00:00:00:57:00'},
 }
 
 
@@ -125,16 +130,16 @@ def write_deterministic_zip(zip_path: Path, entries: dict[str, bytes], *, zip_dt
 def collect_staged_bundle(staged_dir: Path, custom_sh: Path, *, profile: str = 'p0916') -> dict[str, bytes]:
     binary_sha1 = stager.get_binary_sha1(profile)
     expected = {
-        'mod/wcp_p0916/ACTION.txt',
-        'mod/wcp_p0916/.p0916_wcp_bundle',
-        'mod/wcp_p0916/manifest.txt',
-        'mod/wcp_p0916/wcp_installer.sh',
-        *(f'mod/wcp_p0916/{rel}' for rel in binary_sha1),
-        *(f'mod/wcp_p0916/{rel}' for rel in stager.TEXT_FILES),
+        'mod/mhi2_wcp/ACTION.txt',
+        'mod/mhi2_wcp/.mhi2_wcp_bundle',
+        'mod/mhi2_wcp/manifest.txt',
+        'mod/mhi2_wcp/wcp_installer.sh',
+        *(f'mod/mhi2_wcp/{rel}' for rel in binary_sha1),
+        *(f'mod/mhi2_wcp/{rel}' for rel in stager.TEXT_FILES),
     }
     bundle: dict[str, bytes] = {'mod/custom.sh': stager.read_lf_checked(custom_sh)}
     for rel in sorted(expected):
-        sub_rel = rel[len('mod/wcp_p0916/'):]
+        sub_rel = rel[len('mod/mhi2_wcp/'):]
         src = staged_dir / sub_rel
         if not src.is_file():
             raise FileNotFoundError(f'Missing file in staged bundle: {src}')
@@ -152,12 +157,12 @@ def verify_gate_1(unzipped: dict[str, bytes], *, profile: str = 'p0916') -> None
         'THIRD_PARTY_NOTICES.txt',
         'SHA256SUMS.txt',
         'mod/custom.sh',
-        'mod/wcp_p0916/ACTION.txt',
-        'mod/wcp_p0916/.p0916_wcp_bundle',
-        'mod/wcp_p0916/manifest.txt',
-        'mod/wcp_p0916/wcp_installer.sh',
-        *(f'mod/wcp_p0916/{rel}' for rel in binary_sha1),
-        *(f'mod/wcp_p0916/{rel}' for rel in stager.TEXT_FILES),
+        'mod/mhi2_wcp/ACTION.txt',
+        'mod/mhi2_wcp/.mhi2_wcp_bundle',
+        'mod/mhi2_wcp/manifest.txt',
+        'mod/mhi2_wcp/wcp_installer.sh',
+        *(f'mod/mhi2_wcp/{rel}' for rel in binary_sha1),
+        *(f'mod/mhi2_wcp/{rel}' for rel in stager.TEXT_FILES),
     }
     actual_paths = set(unzipped)
     if actual_paths != expected_paths:
@@ -166,7 +171,7 @@ def verify_gate_1(unzipped: dict[str, bytes], *, profile: str = 'p0916') -> None
         raise AssertionError(f'Gate 1 archive file list mismatch (extra={extra}, missing={missing})')
 
     for name in STOCK_ELF_NAMES:
-        for bad in (f'mod/wcp_p0916/payload/{name}', f'mod/wcp_p0916/{name}.orig'):
+        for bad in (f'mod/mhi2_wcp/payload/{name}', f'mod/mhi2_wcp/{name}.orig'):
             if bad in unzipped:
                 raise AssertionError(f'Gate 1 forbidden OEM binary path: {bad}')
     if any(p.endswith('.orig') or 'libairplay.so' in p for p in unzipped):
@@ -177,18 +182,18 @@ def verify_gate_1(unzipped: dict[str, bytes], *, profile: str = 'p0916') -> None
         raise AssertionError(f'Gate 1 ELF allowlist mismatch: {sorted(found_elfs)}')
 
     for rel, expected_sha1 in binary_sha1.items():
-        arc_rel = f'mod/wcp_p0916/{rel}'
+        arc_rel = f'mod/mhi2_wcp/{rel}'
         got_sha1 = sha1_bytes(unzipped[arc_rel])
         if got_sha1 != expected_sha1:
             raise AssertionError(f'Gate 1 SHA-1 mismatch for {arc_rel}: {got_sha1} != {expected_sha1}')
 
-    installer_lines = unzipped['mod/wcp_p0916/wcp_installer.sh'].decode('utf-8').splitlines()
+    installer_lines = unzipped['mod/mhi2_wcp/wcp_installer.sh'].decode('utf-8').splitlines()
     expected_train_line = f"ALLOWED_TRAINS='{stager.PROFILE_ALLOWED_TRAINS[profile]}'"
     if expected_train_line not in installer_lines:
         raise AssertionError(f'Gate 1 installer train lock mismatch for {profile}')
 
     for p in patch_profiles:
-        delta = unzipped[f'mod/wcp_p0916/payload/{p.name}.wcpatch']
+        delta = unzipped[f'mod/mhi2_wcp/payload/{p.name}.wcpatch']
         magic, _, _, _, old_sha, new_sha = HEADER.unpack_from(delta)
         if (magic, old_sha.hex(), new_sha.hex()) != (MAGIC, p.original_sha1, p.candidate_sha1):
             raise AssertionError(f'Gate 1 WCPATCH1 header mismatch for {p.name}')
@@ -254,7 +259,7 @@ def _prepare_offline_test_env(unzip_root: Path, app_image: Path, tmp_build_dir: 
     patch_profiles = get_patch_profiles(profile)
     patch_out = tmp_build_dir / 'patch'
     patch_out.mkdir(parents=True, exist_ok=True)
-    wcp_dir = unzip_root / 'mod/wcp_p0916'
+    wcp_dir = unzip_root / 'mod/mhi2_wcp'
     shutil.copy2(wcp_dir / 'tools/wcp_patch', patch_out / 'wcp_patch')
     for p in patch_profiles:
         shutil.copy2(wcp_dir / 'payload' / f'{p.name}.wcpatch', patch_out / f'{p.name}.wcpatch')
@@ -283,10 +288,10 @@ def verify_gate_4(unzipped: dict[str, bytes], unzip_root: Path, app_image: Path,
         if not raw or b'\r' in raw:
             raise AssertionError(f'Gate 4 empty or non-LF text file: {rel}')
         raw.decode('utf-8')
-    if unzipped['mod/wcp_p0916/ACTION.txt'] != b'CHECK\n':
+    if unzipped['mod/mhi2_wcp/ACTION.txt'] != b'CHECK\n':
         raise AssertionError('Gate 4 ACTION.txt must default to CHECK\\n')
-    manifest_sha1 = sha1_bytes(unzipped['mod/wcp_p0916/manifest.txt'])
-    installer_text = unzipped['mod/wcp_p0916/wcp_installer.sh'].decode('utf-8')
+    manifest_sha1 = sha1_bytes(unzipped['mod/mhi2_wcp/manifest.txt'])
+    installer_text = unzipped['mod/mhi2_wcp/wcp_installer.sh'].decode('utf-8')
     pin_line = f'EXPECTED_MANIFEST_SHA1={manifest_sha1}'
     if pin_line not in installer_text.splitlines():
         raise AssertionError(f'Gate 4 installer missing {pin_line}')
@@ -299,7 +304,7 @@ def verify_gate_4(unzipped: dict[str, bytes], unzip_root: Path, app_image: Path,
 
 def verify_gate_5(unzip_root: Path, app_image: Path, *, profile: str = 'p0916') -> None:
     resolve_profile(profile)
-    wcp_dir = unzip_root / 'mod/wcp_p0916'
+    wcp_dir = unzip_root / 'mod/mhi2_wcp'
     elf = Exec(wcp_dir / 'tools/wcp_patch')
     test_wcp_patch.test_io(elf)
     for p in get_patch_profiles(profile):
@@ -345,7 +350,7 @@ def build_and_verify(args: argparse.Namespace) -> tuple[int, str, str]:
         if args.staged_dir is not None:
             entries.update(collect_staged_bundle(args.staged_dir, custom_sh_path, profile=args.profile))
         else:
-            staged_out = td_path / 'staged' / 'wcp_p0916'
+            staged_out = td_path / 'staged' / 'mhi2_wcp'
             staged_files = stager.stage_bundle(
                 staged_out,
                 action='CHECK',
@@ -358,7 +363,7 @@ def build_and_verify(args: argparse.Namespace) -> tuple[int, str, str]:
             )
             entries['mod/custom.sh'] = stager.read_lf_checked(custom_sh_path)
             for rel, raw in staged_files.items():
-                entries[f'mod/wcp_p0916/{rel}'] = raw
+                entries[f'mod/mhi2_wcp/{rel}'] = raw
 
         sums_text = ''.join(f'{sha256_bytes(entries[rel])}  {rel}\n' for rel in sorted(entries))
         entries['SHA256SUMS.txt'] = sums_text.encode('ascii')
@@ -388,7 +393,7 @@ def build_and_verify(args: argparse.Namespace) -> tuple[int, str, str]:
 
         zip_bytes = tmp_zip.read_bytes()
         zip_sha256 = sha256_bytes(zip_bytes)
-        manifest_sha1 = sha1_bytes(unzipped['mod/wcp_p0916/manifest.txt'])
+        manifest_sha1 = sha1_bytes(unzipped['mod/mhi2_wcp/manifest.txt'])
 
         args.out.parent.mkdir(parents=True, exist_ok=True)
         out_tmp = args.out.with_name(f'.{args.out.name}.stage')

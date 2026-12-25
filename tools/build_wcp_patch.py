@@ -52,7 +52,7 @@ class Profile:
 
 PROFILES = (
     Profile('btstack', 'btstack.patched',
-            'd66bb2b5995a0034953f3b7f514c97a1bb0ec6d8', '2d77056747684d1a673f66e5c6027efa947c0e65'),
+            'd66bb2b5995a0034953f3b7f514c97a1bb0ec6d8', 'f074a1e251dcdd73f83314d88fc077fef5591a76'),
     Profile('smartphone_integrator', 'smartphone_integrator.patched',
             '53d46e8e033e6526f2081f7110fc0ae76bc11752', 'ed5f832710f3578961a58a501c45ac4595a2baed'),
     Profile('connectionmanager', 'connectionmanager.patched',
@@ -63,7 +63,7 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
     'p0916': PROFILES,
     'k0730_052prod': (
         Profile('btstack', 'btstack.patched',
-                '836a0e7c137e17d624a2a60fbff1ebb384c01b19', '4844ac2cf2411f69243221e48ca222d4d9329b5c'),
+                '836a0e7c137e17d624a2a60fbff1ebb384c01b19', '255cdc891235e11b2315b5b7953c6930f26ff310'),
         Profile('smartphone_integrator', 'smartphone_integrator.patched',
                 'c4ac9fcf5d04bae5ef5251035150ee7a565f70c1', '64a0cd068ad632b49408c554e804a29b987e32b4'),
         Profile('connectionmanager', 'connectionmanager.patched',
@@ -84,6 +84,14 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
                 'f83670221327adcb1a2df6b54bb237fa0864691b', '8cc264f06d55f27223ad1b2862710f9f4f080a46'),
         Profile('connectionmanager', 'connectionmanager.patched',
                 '938774fa1884a505026fa741698a424f8e4204ef', '4b475ca0702eb0e88a7202be31b35ff7d7ca0b63'),
+    ),
+    'au57x_k1006_2': (
+        Profile('btstack', 'btstack.patched',
+                'da45e3f710c5199c4a7c44d1b55533551909456a', 'e3ff39059184fa8be056a2c5697b598b85a11573'),
+        Profile('smartphone_integrator', 'smartphone_integrator.patched',
+                'ff1a3089168b65cc0e631a77eafe68c4f529fbba', '22b69b7b5636b7aaeb5606ed55042526c8cd3acd'),
+        Profile('connectionmanager', 'connectionmanager.patched',
+                '429342c7c5d96887ed6b648fe2a6ee2c9bead81d', '6ccfdb569dfe01c30913610b2524d6f6c7e37829'),
     ),
 }
 

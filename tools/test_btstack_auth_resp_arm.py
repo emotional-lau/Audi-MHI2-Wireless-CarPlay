@@ -82,6 +82,7 @@ BT_BLUESDK_ADDRS: dict[str, dict[str, int]] = {
     },
 }
 BT_BLUESDK_ADDRS['au57x_k3663'] = dict(BT_BLUESDK_ADDRS['k0730_052prod'])
+BT_BLUESDK_ADDRS['au57x_k1006_2'] = dict(BT_BLUESDK_ADDRS['p0916'])
 BT_BLUESDK_ADDRS['aug22_mu1438'] = {
     'bt_global_bdc_head': 0x2e6764,
     'RF_Register': 0x24257c,
@@ -865,6 +866,10 @@ class BtstackAuthFixture:
         elif sym == 'EVM_ScheduleTask':
             assert r0 != 0 and (r0 & 3) == 0
             func = self.u32(r0 + 0x10)
+            priority = arm.mem_read(r0 + 0x14, 1)[0]
+            assert priority in (2, 3, 4), (
+                f'unexpected EVM_ScheduleTask priority={priority} (1 triggers stock MoveList race)'
+            )
             self.scheduled_tasks.append((func, r0))
             self.ret(0)
         elif sym == 'EVM_StartTimer':

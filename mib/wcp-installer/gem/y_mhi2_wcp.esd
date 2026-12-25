@@ -1,14 +1,14 @@
 ###########################################################################################
 #
-# P0916 Native Wireless CarPlay - GEM Control Screen
-# Installed at /mnt/app/eso/hmi/engdefs/y_p0916_wcp.esd (removed cleanly on RESTORE)
+# MHI2 Wireless CarPlay - GEM Control Screen
+# Installed at /mnt/app/eso/hmi/engdefs/y_mhi2_wcp.esd (removed cleanly on RESTORE)
 #
 ###########################################################################################
-screen =>P0916_WCP<= main
+screen =>MHI2_WCP<= main
 
 keyValue
     value   String sys 0x00000000 0
-    label   "P0916 Native Wireless CarPlay"
+    label   "MHI2 Wireless CarPlay"
     poll    0
 
 keyValue
@@ -17,19 +17,19 @@ keyValue
     poll    0
 
 script
-    value   sys 1 0x0100 "/mnt/app/p0916_wcp/gem/status.sh"
+    value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/status.sh"
     label   "Show Wireless CarPlay Status"
 
 script
-    value   sys 1 0x0100 "/mnt/app/p0916_wcp/gem/enable.sh"
+    value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/enable.sh"
     label   "Enable Wireless CarPlay (Reboot to apply)"
 
 script
-    value   sys 1 0x0100 "/mnt/app/p0916_wcp/gem/disable.sh"
+    value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/disable.sh"
     label   "Disable Wireless CarPlay / Stock Wired (Reboot)"
 
 script
-    value   sys 1 0x0100 "/mnt/app/p0916_wcp/gem/export_logs.sh"
+    value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/export_logs.sh"
     label   "Export RAM Logs to SD Card"
 
 keyValue
@@ -43,5 +43,5 @@ keyValue
     poll    0
 
 script
-    value   sys 1 0x0100 "/mnt/app/p0916_wcp/gem/clear_pair.sh"
+    value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/clear_pair.sh"
     label   "Clear Wireless Pairing Data"

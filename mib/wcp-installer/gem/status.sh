@@ -7,23 +7,25 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
-app_base="${WCP_ROOT}/mnt/app/p0916_wcp"
-ota_base="${WCP_ROOT}/mnt/ota/p0916_wcp"
+app_base="${WCP_ROOT}/mnt/app/mhi2_wcp"
+ota_base="${WCP_ROOT}/mnt/ota/mhi2_wcp"
 ram="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
-echo '=== P0916 Native Wireless CarPlay - Status ==='
+echo '=== MHI2 Wireless CarPlay - Status ==='
 echo 'Free & Open Source (GPLv3)'
 echo 'Official download is free.'
 echo 'Running: checking system status ...'
 echo '----------------------------------------'
 
 mode_flag=enabled
-if [ -e "$ota_base/disabled" ] || [ -e "$app_base/disabled" ]; then
+if [ -e "$ota_base/disabled" ] || [ -e "$app_base/disabled" ] || \
+   [ -e "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" ] || [ -e "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" ]; then
     mode_flag=disabled_local
 fi
 ext_flag=none
 for d in sda0 sda1 usb0 usb1; do
-    if [ -e "${WCP_ROOT}/fs/$d/p0916_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/P0916_WCP_DISABLE" ]; then
+    if [ -e "${WCP_ROOT}/fs/$d/mhi2_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/MHI2_WCP_DISABLE" ] || \
+       [ -e "${WCP_ROOT}/fs/$d/p0916_wcp_disable" ] || [ -e "${WCP_ROOT}/fs/$d/P0916_WCP_DISABLE" ]; then
         ext_flag="fs/$d"
         break
     fi
@@ -39,7 +41,7 @@ fi
 proc_tbl=$(pidin -F '%a %n' 2>/dev/null || true)
 for pname in btstack smartphone_integrator connectionmanager; do
     pstate=$(echo "$proc_tbl" | awk -v t="$pname" '
-        $2 ~ ("p0916_wcp/bin/" t "$") { s = "running(patched)" }
+        $2 ~ ("(mhi2_wcp|p0916_wcp)/bin/" t "$") { s = "running(patched)" }
         $2 ~ ("(^|/)" t "\\.orig$") && s == "" { s = "running(orig)" }
         $2 ~ ("(^|/)" t "$") && s == "" { s = "running(stock)" }
         END { print (s != "" ? s : "stopped") }' 2>/dev/null)

@@ -8,7 +8,7 @@ export LC_ALL PATH
 unset LD_PRELOAD
 
 WCP_ROOT=${WCP_ROOT:-}
-base_app="${WCP_ROOT}/mnt/app/p0916_wcp"
+base_app="${WCP_ROOT}/mnt/app/mhi2_wcp"
 ram="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 lock_file="${WCP_ROOT}/ramdisk/p0916-wcp-prep.lock.pid"
 hook_src="${base_app}/lib/libp0916_wcp_hook.so"

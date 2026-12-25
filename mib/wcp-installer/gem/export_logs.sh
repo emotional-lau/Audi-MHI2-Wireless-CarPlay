@@ -7,11 +7,11 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
-echo '=== P0916 Native Wireless CarPlay - Export Logs ==='
+echo '=== MHI2 Wireless CarPlay - Export Logs ==='
 echo 'Running: locating SD card ...'
-daemon_sh="${WCP_ROOT}/mnt/app/p0916_wcp/wcp_daemon.sh"
+daemon_sh="${WCP_ROOT}/mnt/app/mhi2_wcp/wcp_daemon.sh"
 if [ ! -r "$daemon_sh" ]; then
-    echo 'P0916 ERROR: wcp_daemon.sh not found.'
+    echo 'MHI2 WCP ERROR: wcp_daemon.sh not found.'
     echo '----------------------------------------'
     echo '[FAILED] Export failed. Press BACK to exit.'
     exit 1
@@ -25,7 +25,7 @@ for cand in "${WCP_ROOT}/fs/sda0" "${WCP_ROOT}/net/mmx/fs/sda0"; do
     fi
 done
 if [ -z "$sd_dir" ]; then
-    echo 'P0916 ERROR: SD card not inserted.'
+    echo 'MHI2 WCP ERROR: SD card not inserted.'
     echo '----------------------------------------'
     echo '[FAILED] Export failed. Press BACK to exit.'
     exit 1
@@ -33,7 +33,7 @@ fi
 
 echo 'Running: copying RAM logs to SD (please wait) ...'
 out=$(/bin/sh "$daemon_sh" snapshot_once "$sd_dir" export) || {
-    echo 'P0916 ERROR: failed to export RAM logs to SD card.'
+    echo 'MHI2 WCP ERROR: failed to export RAM logs to SD card.'
     echo '----------------------------------------'
     echo '[FAILED] Export failed. Press BACK to exit.'
     exit 1
@@ -81,7 +81,7 @@ if [ -n "$out_dir" ] && [ -d "$out_dir" ]; then
                     lc = tolower($0)
                     if (lc ~ /(mac|ssid|psk|pass|vin|uuid|bdaddr|btaddr|iphone|name=)/) next
                     if (lc ~ /[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]/) next
-                    if (lc ~ /(btstack|connectivity_launcher|reset_bt|smartphone_integrator|cdiomanager|p0916|<screen>|bluetooth)/) {
+                    if (lc ~ /(btstack|connectivity_launcher|reset_bt|smartphone_integrator|cdiomanager|p0916|mhi2_wcp|<screen>|bluetooth)/) {
                         ln[n++ % 80] = $0
                     }
                 }
@@ -92,9 +92,149 @@ if [ -n "$out_dir" ] && [ -d "$out_dir" ]; then
                 }' || :
         fi
     } > "$out_dir/diag.txt.tmp" 2>/dev/null && mv -f "$out_dir/diag.txt.tmp" "$out_dir/diag.txt" 2>/dev/null || rm -f "$out_dir/diag.txt.tmp" 2>/dev/null
+    if [ -f "$ram/hooks.log" ] && [ -s "$ram/hooks.log" ]; then
+        cat "$ram/hooks.log" 2>/dev/null | awk '
+            {
+                sub(/\r$/, "")
+                lc = tolower($0)
+                if (lc ~ /(mac|ssid|psk|pass|vin|uuid|bdaddr|btaddr|iphone|name=)/) next
+                if (lc ~ /[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]/) next
+                if (lc ~ /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/) next
+                ln[n++ % 200] = $0
+            }
+            END {
+                start = (n > 200) ? (n - 200) : 0
+                for (i = start; i < n; i++) print ln[i % 200]
+            }' > "$out_dir/hooks.log.tmp" 2>/dev/null && mv -f "$out_dir/hooks.log.tmp" "$out_dir/hooks.log" 2>/dev/null || rm -f "$out_dir/hooks.log.tmp" 2>/dev/null
+    fi
     sync >/dev/null 2>&1 || :
 fi
 echo "Result : Exported RAM logs -> $out"
+
+# Opt-in incremental allowlisted core grab (never mixed into MHI2_WCP_LOGS).
+grab_trig=
+for tc in \
+    "$sd_dir/MHI2_WCP_GRAB_CORES.TXT" \
+    "$sd_dir/mhi2_wcp_grab_cores.txt" \
+    "$sd_dir/P0916_WCP_GRAB_CORES.TXT" \
+    "$sd_dir/p0916_wcp_grab_cores.txt"
+do
+    if [ -e "$tc" ]; then
+        grab_trig=$tc
+        break
+    fi
+done
+
+if [ -n "$grab_trig" ]; then
+    echo 'Running: opt-in core grab triggered, checking new allowlisted cores ...'
+    core_dir="${WCP_ROOT}/mnt/ota/system/core"
+    core_base="${WCP_ROOT}/mnt/ota/mhi2_wcp/core_baseline.txt"
+    cores_root="$sd_dir/MHI2_WCP_CORES"
+    if [ ! -d "$cores_root" ]; then
+        mkdir -p "$cores_root" 2>/dev/null || {
+            [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
+            mkdir -p "$cores_root" 2>/dev/null || :
+        }
+    fi
+    grab_dir=
+    if [ -d "$cores_root" ]; then
+        gn=1
+        while [ "$gn" -le 99 ]; do
+            case "$gn" in
+                ?) gnum="0$gn" ;;
+                *) gnum=$gn ;;
+            esac
+            if [ ! -e "$cores_root/grab-$gnum" ]; then
+                grab_dir="$cores_root/grab-$gnum"
+                break
+            fi
+            gn=$((gn + 1))
+        done
+        if [ -n "$grab_dir" ]; then
+            mkdir -p "$grab_dir" 2>/dev/null || {
+                [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
+                mkdir -p "$grab_dir" 2>/dev/null || grab_dir=
+            }
+        fi
+    fi
+
+    core_name_allowed() {
+        case "$1" in
+            btstack*|dio_manager*|smartphone_integrator*|connectionmanager*) return 0 ;;
+            *) return 1 ;;
+        esac
+    }
+
+    in_core_baseline() {
+        [ -r "$core_base" ] || return 1
+        WCP_CORE_REL="$1" awk 'BEGIN { t = ENVIRON["WCP_CORE_REL"] } { sub(/\r$/, ""); if ($0 == t) { f = 1; exit } } END { exit f ? 0 : 1 }' "$core_base" 2>/dev/null
+    }
+
+    grab_copied=0
+    grab_list=
+    if [ -n "$grab_dir" ] && [ -d "$grab_dir" ]; then
+        if [ -d "$core_dir" ]; then
+            for cf in "$core_dir"/*; do
+                if [ -f "$cf" ]; then
+                    cbn=${cf##*/}
+                    core_name_allowed "$cbn" || continue
+                    in_core_baseline "$cbn" && continue
+                    if cp "$cf" "$grab_dir/$cbn.tmp" 2>/dev/null && mv -f "$grab_dir/$cbn.tmp" "$grab_dir/$cbn" 2>/dev/null; then
+                        grab_copied=$((grab_copied + 1))
+                        grab_list="${grab_list}  - ${cbn}
+"
+                    else
+                        rm -f "$grab_dir/$cbn.tmp" 2>/dev/null || :
+                    fi
+                elif [ -d "$cf" ]; then
+                    sub=${cf##*/}
+                    case "$sub" in
+                        ''|*[!0-9]*) continue ;;
+                    esac
+                    for scf in "$cf"/*; do
+                        [ -f "$scf" ] || continue
+                        sbn=${scf##*/}
+                        core_name_allowed "$sbn" || continue
+                        srel="$sub/$sbn"
+                        in_core_baseline "$srel" && continue
+                        mkdir -p "$grab_dir/$sub" 2>/dev/null || continue
+                        if cp "$scf" "$grab_dir/$sub/$sbn.tmp" 2>/dev/null && mv -f "$grab_dir/$sub/$sbn.tmp" "$grab_dir/$sub/$sbn" 2>/dev/null; then
+                            grab_copied=$((grab_copied + 1))
+                            grab_list="${grab_list}  - ${srel}
+"
+                        else
+                            rm -f "$grab_dir/$sub/$sbn.tmp" 2>/dev/null || :
+                        fi
+                    done
+                fi
+            done
+        fi
+        {
+            echo '========================================================================'
+            echo 'DO NOT UPLOAD PUBLICLY / 请勿公开发布'
+            echo '========================================================================'
+            echo 'Core dumps may contain raw process memory, OEM code, and personal data.'
+            echo 'Only share privately with a developer for crash triage, never in public'
+            echo 'GitHub Issues or forums.'
+            echo ''
+            echo "Copied new allowlisted cores: $grab_copied"
+            if [ -n "$grab_list" ]; then
+                echo "$grab_list"
+            fi
+        } > "$grab_dir/DO_NOT_UPLOAD_PUBLICLY.txt.tmp" 2>/dev/null && \
+            mv -f "$grab_dir/DO_NOT_UPLOAD_PUBLICLY.txt.tmp" "$grab_dir/DO_NOT_UPLOAD_PUBLICLY.txt" 2>/dev/null || \
+            rm -f "$grab_dir/DO_NOT_UPLOAD_PUBLICLY.txt.tmp" 2>/dev/null
+    fi
+
+    rm -f "$sd_dir/MHI2_WCP_GRAB_CORES.TXT" "$sd_dir/mhi2_wcp_grab_cores.txt" \
+          "$sd_dir/P0916_WCP_GRAB_CORES.TXT" "$sd_dir/p0916_wcp_grab_cores.txt" 2>/dev/null || {
+        [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
+        rm -f "$sd_dir/MHI2_WCP_GRAB_CORES.TXT" "$sd_dir/mhi2_wcp_grab_cores.txt" \
+              "$sd_dir/P0916_WCP_GRAB_CORES.TXT" "$sd_dir/p0916_wcp_grab_cores.txt" 2>/dev/null || :
+    }
+    sync >/dev/null 2>&1 || :
+    echo "Result : Core grab -> ${grab_dir:-unavailable} (copied=$grab_copied, trigger removed)"
+fi
 echo '----------------------------------------'
 echo '[DONE] Export complete. Safe to press BACK and remove SD.'
 exit 0

@@ -7,18 +7,18 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
-echo '=== P0916 Native Wireless CarPlay - Disable ==='
+echo '=== MHI2 Wireless CarPlay - Disable ==='
 echo 'Running: writing disabled flag ...'
-ota_base="${WCP_ROOT}/mnt/ota/p0916_wcp"
+ota_base="${WCP_ROOT}/mnt/ota/mhi2_wcp"
 mkdir -p "$ota_base" 2>/dev/null || {
-    echo 'P0916 ERROR: /mnt/ota/p0916_wcp unavailable.'
+    echo 'MHI2 WCP ERROR: /mnt/ota/mhi2_wcp unavailable.'
     echo '----------------------------------------'
     echo '[FAILED] Operation failed. Press BACK to exit.'
     exit 1
 }
 echo 'disabled_by_gem' > "$ota_base/disabled.tmp" 2>/dev/null && mv -f "$ota_base/disabled.tmp" "$ota_base/disabled" 2>/dev/null || {
     rm -f "$ota_base/disabled.tmp" 2>/dev/null
-    echo 'P0916 ERROR: failed to write disabled marker.'
+    echo 'MHI2 WCP ERROR: failed to write disabled marker.'
     echo '----------------------------------------'
     echo '[FAILED] Operation failed. Press BACK to exit.'
     exit 1
