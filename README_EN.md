@@ -155,3 +155,7 @@ Special thanks to **Antigravity (AI collaborator)** for continuous technical col
 > All references above are strictly limited to public protocol specifications and engineering architecture research; all first-party project code was developed independently (clean-room), and the only third-party code included is `FAAD2` (`GPL-2.0-or-later`) and `libopus` (`BSD-3-Clause`) as explicitly declared in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 > **Trademarks**: Audi, Volkswagen Group, Virtual Cockpit, Apple, CarPlay, iPhone, Siri, QNX, Harman, NVIDIA, and Marvell are trademarks or registered trademarks of their respective owners. This is an independent personal research project with no affiliation, endorsement, or sponsorship from any of these companies.
+
+---
+
+**Support (Voluntary)**: This project is permanently free and open-source with no paid version. If it has been helpful on your vehicle, you are welcome to buy the author a coffee via [Ko-fi](https://ko-fi.com/emotionalau) or [Afdian (爱发电)](https://afdian.com/a/emotional-lau) (also available via the **Sponsor** button at the top of this repository). All tips are 100% voluntary and are never tied to features, downloads, or firmware porting priority.

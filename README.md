@@ -163,3 +163,7 @@ python3 tools/package_prerelease.py --profile "$PROFILE" --version v1.0.0 --app-
 > 以上参考均仅限公开协议规范与工程架构思路调研；本项目全部原创代码均为洁净室（clean-room）独立开发，所包含的第三方开源代码仅限于 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 中明确声明的 `FAAD2`（GPL-2.0-or-later）与 `libopus`（BSD-3-Clause）。
 
 > **商标声明**：文中提及的 Audi、Volkswagen Group、Virtual Cockpit、Apple、CarPlay、iPhone、Siri、QNX、Harman、NVIDIA、Marvell 等均为其各自权利人的商标或注册商标；本项目为独立个人技术研究项目，与上述公司无任何隶属、授权或赞助关系。
+
+---
+
+**支持项目（纯自愿）**：本项目永久免费开源，无任何收费版本。如果它在你的爱车上带来了不错的体验，欢迎通过 [Ko-fi](https://ko-fi.com/emotionalau) 或 [爱发电](https://afdian.com/a/emotional-lau)（亦可见页面顶部 **Sponsor** 按钮）请作者喝杯咖啡；所有赞赏均为纯自愿，不与任何功能、安装包获取或固件适配排期挂钩。
