@@ -36,22 +36,28 @@ Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test2
 --------------------------------------------------------------------------------
 test2 更新亮点（相比 test1）
 --------------------------------------------------------------------------------
-1. SIM 卡 / 4G 外网（ecm0 / mlan0 / ppp0）防火墙共存根治：
+1. 无线音频 /info 能力表收敛修复（针对 iOS 15 / iOS 16 音频外放问题）：
+   - 按无线 CarPlay 规范收敛 /info 中上报的 8 项 audioFormats 并对齐 audioLatencies
+     延迟表（去除不兼容格式组合并补齐 compatibility / default / alert 延迟项），
+     修复此前在 iOS 15 / iOS 16 上已点亮主屏但全程未发起音频流建连、声音仅走手机
+     扬声器外放的问题；同步新增轻量化 INFO_SERVED feat= 与 modesChanged appStates
+     只读诊断字段。
+2. SIM 卡 / 4G 外网（ecm0 / mlan0 / ppp0）防火墙共存根治：
    - 将 connectionmanager 的 PF 防火墙配置路径重定向至 /tmp/pf.*.conf，并在启动前
      自动预生成 4 份含无线 CarPlay（5000 / 5353 / 媒体端口）放行规则的防火墙配置，
      彻底解决插卡 / 4G 上线约 45 秒后覆盖无线防火墙导致断流或无法建连的问题，同时
      完整保留车机 SIM 卡在线功能。
-2. 原厂自动信道（Channel=0）自愈与实时信道刷新：
+3. 原厂自动信道（Channel=0）自愈与实时信道刷新：
    - 开机检测到原厂 uaputl.cfg 裸写 Channel=0 且实时热点未正确加载时，自动以单次
      开机熔断执行 20 MHz ACS（Channel=0,1，失败回退信道 6）自愈并记录状态；后台
      守护进程实时刷新当前热点信道。
    - 为避免在 MMI 中手动开关热点后复发原厂自动信道缺陷，仍建议在 GEM 中将车机热点
      设为固定信道（1 / 6 / 11）并冷重启 MMI。
-3. GEM 绿菜单防骗声明与诊断增强：
+4. GEM 绿菜单防骗声明与诊断增强：
    - GEM 控制页（=>MHI2_WCP<=）与状态页加入免费开源（GNU GPLv3）防骗提示；优化
      Export Logs 控制台行宽，并在 diag.txt 新增当前信道、自愈状态与 /tmp/pf.*.conf
      只读诊断（零隐私泄露）。
-4. 支持从 test1 原地升级：
+5. 支持从 test1 原地升级：
    - 已安装 au57x-k1006_2-test1 的车辆可直接用本包覆盖 SD 卡 mod/custom.sh 与
      mod/mhi2_wcp/，先运行 CHECK 确认通过，再将 ACTION.txt 改为 INSTALL 原地升级
      （自动保留既有配对数据与原厂备份）。
@@ -62,10 +68,16 @@ test2 更新亮点（相比 test1）
 1. 车机具备原厂车载 Wi-Fi 热点硬件（uap0），且 MMI 中可正常开启 Wi-Fi 热点；
 2. 原厂有线 USB Apple CarPlay 已开通并可正常使用；
 3. 车机已安装 M.I.B.（More Incredible Bash），并已完成完整原厂备份；
-4. iPhone 已与车机完成原厂经典蓝牙（HFP / A2DP）配对；
+4. iPhone 建议优先通过「设置 -> 蓝牙」完成原厂经典蓝牙（HFP / A2DP）配对（如有旧
+   记录建议先在车机端删除后再配对），而非直接从 iPhone「CarPlay 车载」入口配对，
+   以完整保留原厂蓝牙联系人/通知等开关并同时启用无线 CarPlay；
 5. C7.5 翻转屏车型无奥迪虚拟座舱（VC），本包覆盖中控主屏原生无线 CarPlay、全路音频
    （48 kHz AAC-LC 媒体 + 16 kHz Opus 导航/Siri/通话）、MMI 旋钮按键、拔卡冷启自动
-   连接及有线无缝切换，不包含仪表副屏地图扩展；首测前请先拔除任何外置无线 CarPlay 盒子。
+   连接及有线无缝切换，不包含仪表副屏地图扩展；首测前请先拔除任何外置无线 CarPlay 盒子；
+6. 第三方副屏 Hook 冲突提示：libcarplay_cluster.so（mib2h-cluster-map /
+   altscreen111-gen2）与本无线方案存在底层冲突（会导致黑屏或立即断连）。安装或测试
+   前请确认已彻底清理 /etc/eso/production/smartphone_integrator.json 中残留的
+   LD_PRELOAD 与 ALTSCREEN111_* 环境变量并冷重启 MMI。
 
 --------------------------------------------------------------------------------
 二、压缩包内容与完整性校验（共 28 个文件，零原厂二进制）
@@ -160,6 +172,12 @@ English Guide
      or MH2P_*.
 
 4. WHAT'S NEW IN test2 (vs test1):
+   - Wireless audio /info convergence fix (for iOS 15 / iOS 16 no-audio issue):
+     converges /info audioFormats to 8 spec-aligned entries and aligns
+     audioLatencies (removing incompatible combinations and adding explicit
+     compatibility/default/alert entries) to fix phone-speaker-only playback
+     where zero audio stream SETUP requests occurred, plus adds lightweight
+     INFO_SERVED feat= and modesChanged appStates diagnostic logging.
    - SIM / 4G (ecm0 / mlan0 / ppp0) PF coexistence fix: redirects
      connectionmanager PF config paths to /tmp/pf.*.conf and pre-generates 4
      wireless-enabled PF configs at startup, preserving SIM data while stopping
@@ -178,9 +196,17 @@ English Guide
 
 5. PREREQUISITES & TEST FLOW (CHECK -> INSTALL -> LOGS -> RESTORE):
    - Prerequisites: factory Wi-Fi AP (uap0), OEM wired CarPlay activated, M.I.B.
-     full backup completed, iPhone paired via Classic Bluetooth, external wireless
-     dongles unplugged. C7.5 flip screen does not include Virtual Cockpit cluster
-     extensions.
+     full backup completed, external wireless dongles unplugged. C7.5 flip
+     screen does not include Virtual Cockpit cluster extensions.
+   - Bluetooth pairing tip: pair via iPhone Settings -> Bluetooth first (remove
+     any stale head-unit pairing entry if needed) rather than directly from
+     iPhone's CarPlay menu, so native Bluetooth toggles (contacts/notifications)
+     remain intact alongside Wireless CarPlay.
+   - Third-party cluster hook conflict: libcarplay_cluster.so
+     (mib2h-cluster-map / altscreen111-gen2) has a low-level conflict with
+     Wireless CarPlay (causes black screen / immediate disconnect). Remove any
+     residual LD_PRELOAD and ALTSCREEN111_* entries from
+     /etc/eso/production/smartphone_integrator.json and cold-reboot MMI first.
    - Verify SHA256SUMS.txt, then copy mod/custom.sh and mod/mhi2_wcp/ onto a
      FAT32 M.I.B. SD card (keep ACTION.txt at its default CHECK).
    - Run M.I.B. -> Advanced Settings -> Run Custom Script in SD1. Confirm

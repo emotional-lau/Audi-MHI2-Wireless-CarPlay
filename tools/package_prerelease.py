@@ -49,7 +49,7 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
     },
     'au57x_k1006_2': {
         'version': 'au57x-k1006_2-test2',
-        'zip_dt': (2026, 12, 27, 0, 0, 0),
+        'zip_dt': (2026, 12, 28, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AU57X_K1006_2.txt',
     },
 }

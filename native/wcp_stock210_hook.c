@@ -2675,8 +2675,21 @@ static void log_parsed_command_summary(const void *dict, const char *cmd_type)
             if (cf_dict_get_i64_str(r1, "entity", &tt1) != 0)
                 (void)cf_dict_get_i64_str(r1, "transferType", &tt1);
         }
-        wcp_log("HTTP_CMD type=modesChanged nres=%ld r0=%lld/%lld r1=%lld/%lld",
-                nres, (long long)rid0, (long long)tt0, (long long)rid1, (long long)tt1);
+        void *app_arr = params ? cf_dict_get_str_key(params, "appStates") : NULL;
+        long napp = (app_arr && g_syms.cf_type(app_arr) == g_syms.cf_array_type())
+                        ? g_syms.cf_array_count(app_arr)
+                        : -1;
+        int64_t aid0 = -1, aent0 = -1;
+        if (napp >= 1) {
+            void *a0 = g_syms.cf_array_at(app_arr, 0);
+            if (a0) {
+                (void)cf_dict_get_i64_str(a0, "appStateID", &aid0);
+                (void)cf_dict_get_i64_str(a0, "entity", &aent0);
+            }
+        }
+        wcp_log("HTTP_CMD type=modesChanged nres=%ld r0=%lld/%lld r1=%lld/%lld napp=%ld a0=%lld/%lld",
+                nres, (long long)rid0, (long long)tt0, (long long)rid1, (long long)tt1,
+                napp, (long long)aid0, (long long)aent0);
     } else {
         char kbuf[192];
         void *params = cf_dict_get_str_key(dict, "params");
@@ -3055,15 +3068,36 @@ static void inject_wcp_audio_info(void *dict)
         uint64_t in_fmts;
         uint64_t out_fmts;
     } k_fmts[] = {
-        { 100, "default",           WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO, WCP_AFMT_OPUS_48K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
-        { 100, "alert",             WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO, WCP_AFMT_OPUS_48K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
-        { 100, "telephony",         WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO, WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
-        { 100, "speechRecognition", WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO, WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
-        { 101, "default",           WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO, WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
-        { 102, "default",           0ULL,                                           WCP_AFMT_OPUS_48K_MONO | WCP_AFMT_AAC_LC_48K_ST | WCP_AFMT_PCM_48K_STEREO },
-        { 102, "media",             0ULL,                                           WCP_AFMT_OPUS_48K_MONO | WCP_AFMT_AAC_LC_48K_ST | WCP_AFMT_PCM_48K_STEREO },
+        { 100, "compatibility",     WCP_AFMT_PCM_16K_MONO,
+                                    WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+        { 101, "compatibility",     0ULL,
+                                    WCP_AFMT_PCM_16K_MONO },
+        { 100, "default",           WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                    WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+        { 100, "alert",             0ULL,
+                                    WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+        { 100, "telephony",         WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                    WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+        { 100, "speechRecognition", WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                    WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+        { 101, "default",           0ULL,
+                                    WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+        { 102, "media",             0ULL,
+                                    WCP_AFMT_AAC_LC_48K_ST },
     };
-    static const char *const k_lat102[] = { "default", "media" };
+    static const struct {
+        int64_t type;
+        const char *audio_type;
+        int has_in;
+        int64_t out_override;
+    } k_lats[] = {
+        { 100, "compatibility", 1, 0 },
+        { 100, "default",       1, 0 },
+        { 100, "alert",         0, 0 },
+        { 101, "compatibility", 0, 0 },
+        { 101, "default",       0, 0 },
+        { 102, "media",         0, 600000 },
+    };
 
     if (!dict || !g_syms.cf_mut_ready)
         return;
@@ -3093,22 +3127,41 @@ static void inject_wcp_audio_info(void *dict)
 
     void *lats = g_syms.cf_array_create_mut(NULL, 0, g_syms.kcf_arr_cb);
     if (lats) {
+        int64_t base_in = 95000;
+        int64_t base_out = 80000;
+        int found_base = 0;
         void *old_lats = cf_dict_get_str_key(dict, "audioLatencies");
         if (old_lats && g_syms.cf_type(old_lats) == g_syms.cf_array_type()) {
             long n = g_syms.cf_array_count(old_lats);
             for (long i = 0; i < n; ++i) {
                 void *v = g_syms.cf_array_at(old_lats, i);
-                if (v)
-                    g_syms.cf_array_append(lats, v);
+                if (!v)
+                    continue;
+                g_syms.cf_array_append(lats, v);
+                if (!found_base && g_syms.cf_type(v) == g_syms.cf_dict_type()) {
+                    int64_t tmp_t = 0;
+                    if (cf_dict_get_i64_str(v, "type", &tmp_t) != 0 &&
+                        cf_dict_get_str_key(v, "audioType") == NULL) {
+                        int64_t v_in = 0, v_out = 0;
+                        if (cf_dict_get_i64_str(v, "inputLatencyMicros", &v_in) == 0 && v_in >= 0)
+                            base_in = v_in;
+                        if (cf_dict_get_i64_str(v, "outputLatencyMicros", &v_out) == 0 && v_out >= 0)
+                            base_out = v_out;
+                        found_base = 1;
+                    }
+                }
             }
         }
-        for (size_t i = 0u; i < sizeof(k_lat102) / sizeof(k_lat102[0]); ++i) {
+        for (size_t i = 0u; i < sizeof(k_lats) / sizeof(k_lats[0]); ++i) {
             void *entry = g_syms.cf_dict_create_mut(NULL, 0, g_syms.kcf_dict_kcb, g_syms.kcf_dict_vcb);
             if (!entry)
                 continue;
-            (void)cf_dict_set_i64_str(entry, "type", 102);
-            (void)cf_dict_set_cstr_str(entry, "audioType", k_lat102[i]);
-            (void)cf_dict_set_i64_str(entry, "outputLatencyMicros", 600000);
+            (void)cf_dict_set_i64_str(entry, "type", k_lats[i].type);
+            (void)cf_dict_set_cstr_str(entry, "audioType", k_lats[i].audio_type);
+            if (k_lats[i].has_in)
+                (void)cf_dict_set_i64_str(entry, "inputLatencyMicros", base_in);
+            (void)cf_dict_set_i64_str(entry, "outputLatencyMicros",
+                                      (k_lats[i].out_override > 0) ? k_lats[i].out_override : base_out);
             g_syms.cf_array_append(lats, entry);
             g_syms.cf_rel(entry);
         }
@@ -3215,14 +3268,15 @@ WCP_EXPORT void *AirPlayCopyServerInfo(uintptr_t a0, uintptr_t a1, uintptr_t a2,
                 mac_len = (unsigned)strlen(tmp);
             wcp_zero_mem(tmp, sizeof(tmp));
         }
+        uint64_t feat_val = 0ULL;
         void *kfeat = cf_key("features");
         if (kfeat) {
             int kerr = 0;
             uint64_t cur = (uint64_t)g_syms.cf_dict_get_i64(dict, kfeat, &kerr);
             if (kerr != 0)
                 cur = AirPlayGetFeatures();
-            uint64_t adj = adjust_features(cur);
-            (void)g_syms.cf_dict_set_i64(dict, kfeat, (int64_t)adj);
+            feat_val = adjust_features(cur);
+            (void)g_syms.cf_dict_set_i64(dict, kfeat, (int64_t)feat_val);
             g_syms.cf_rel(kfeat);
         }
         int audio_ok = 0;
@@ -3258,9 +3312,10 @@ WCP_EXPORT void *AirPlayCopyServerInfo(uintptr_t a0, uintptr_t a1, uintptr_t a2,
         pthread_mutex_lock(&g_dio_lock);
         g_info_night_mode = nm_val;
         pthread_mutex_unlock(&g_dio_lock);
-        wcp_log("INFO_SERVED pi_set=%u pk_set=%d wcp_audio=%d bt_ids=%d orig_bt=%ld displays=%ld sf=0x%llx dev_len=%u mac_len=%u nm=%d has_nm=%d",
+        wcp_log("INFO_SERVED pi_set=%u pk_set=%d wcp_audio=%d bt_ids=%d orig_bt=%ld displays=%ld sf=0x%llx dev_len=%u mac_len=%u nm=%d has_nm=%d feat=0x%llx",
                 (unsigned)(g_pairing_id_len == 36u), pk_ok, audio_ok, bt_ids_ok,
-                orig_bt, disp_cnt, (unsigned long long)sf, dev_len, mac_len, nm_val, has_nm);
+                orig_bt, disp_cnt, (unsigned long long)sf, dev_len, mac_len, nm_val, has_nm,
+                (unsigned long long)feat_val);
     }
     return dict;
 }

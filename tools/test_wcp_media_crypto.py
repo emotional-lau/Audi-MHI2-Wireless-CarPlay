@@ -1465,13 +1465,13 @@ struct fk_kv {
 
 struct fk_dict {
     uint32_t tag;
-    struct fk_kv items[8];
+    struct fk_kv items[16];
     unsigned count;
 };
 
 struct fk_array {
     uint32_t tag;
-    void *elems[4];
+    void *elems[16];
     long count;
 };
 
@@ -1541,7 +1541,7 @@ static int mock_cf_dict_set_i64(void *dict, const void *key, int64_t val) {
             return 0;
         }
     }
-    if (d->count >= 8u)
+    if (d->count >= 16u)
         return WCP_kNoMemoryErr;
     d->items[d->count].key = ks;
     d->items[d->count].i64_val = val;
@@ -1555,9 +1555,9 @@ static uint32_t g_mock_kcf_arr_cb = 1u;
 static uint32_t g_mock_kcf_dict_kcb = 2u;
 static uint32_t g_mock_kcf_dict_vcb = 3u;
 static struct fk_dict g_mock_info_dict;
-static struct fk_array g_mock_mut_arrs[4];
+static struct fk_array g_mock_mut_arrs[8];
 static unsigned g_mock_mut_arr_idx = 0u;
-static struct fk_dict g_mock_mut_dicts[16];
+static struct fk_dict g_mock_mut_dicts[32];
 static unsigned g_mock_mut_dict_idx = 0u;
 static struct fk_data g_mock_mut_datas[4];
 static unsigned g_mock_mut_data_idx = 0u;
@@ -1668,6 +1668,42 @@ static int mock_http_conn_send_resp(void *conn) {
 }
 static int mock_cf_noop_int(void) { return 0; }
 
+static void (*g_mock_info_seed_fn)(struct fk_dict *dict) = NULL;
+static void mock_seed_stock_info_with_lats(struct fk_dict *d) {
+    static struct fk_dict s_lat0, s_lat1, s_lat2;
+    static struct fk_array s_lats;
+    memset(&s_lat0, 0, sizeof(s_lat0));
+    s_lat0.tag = FK_TYPE_DICT;
+    s_lat0.items[0].key = "inputLatencyMicros";  s_lat0.items[0].i64_val = 91000; s_lat0.items[0].is_i64 = 1;
+    s_lat0.items[1].key = "outputLatencyMicros"; s_lat0.items[1].i64_val = 77000; s_lat0.items[1].is_i64 = 1;
+    s_lat0.count = 2u;
+
+    memset(&s_lat1, 0, sizeof(s_lat1));
+    s_lat1.tag = FK_TYPE_DICT;
+    s_lat1.items[0].key = "type";                s_lat1.items[0].i64_val = 100; s_lat1.items[0].is_i64 = 1;
+    s_lat1.items[1].key = "audioType";           s_lat1.items[1].ptr_val = (void *)"telephony";
+    s_lat1.items[2].key = "inputLatencyMicros";  s_lat1.items[2].i64_val = 85000; s_lat1.items[2].is_i64 = 1;
+    s_lat1.items[3].key = "outputLatencyMicros"; s_lat1.items[3].i64_val = 80000; s_lat1.items[3].is_i64 = 1;
+    s_lat1.count = 4u;
+
+    memset(&s_lat2, 0, sizeof(s_lat2));
+    s_lat2.tag = FK_TYPE_DICT;
+    s_lat2.items[0].key = "type";                s_lat2.items[0].i64_val = 100; s_lat2.items[0].is_i64 = 1;
+    s_lat2.items[1].key = "audioType";           s_lat2.items[1].ptr_val = (void *)"speechRecognition";
+    s_lat2.items[2].key = "inputLatencyMicros";  s_lat2.items[2].i64_val = 85000; s_lat2.items[2].is_i64 = 1;
+    s_lat2.items[3].key = "outputLatencyMicros"; s_lat2.items[3].i64_val = 80000; s_lat2.items[3].is_i64 = 1;
+    s_lat2.count = 4u;
+
+    memset(&s_lats, 0, sizeof(s_lats));
+    s_lats.tag = FK_TYPE_ARRAY;
+    s_lats.elems[0] = &s_lat0;
+    s_lats.elems[1] = &s_lat1;
+    s_lats.elems[2] = &s_lat2;
+    s_lats.count = 3;
+
+    (void)mock_cf_dict_set_i64(d, "features", (int64_t)0x0000000144440B80ULL);
+    mock_cf_dict_set_val(d, "audioLatencies", &s_lats);
+}
 static void *mock_airplay_copy_info(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     (void)a0; (void)a1; (void)a2; (void)a3;
     memset(&g_mock_info_dict, 0, sizeof(g_mock_info_dict));
@@ -1676,6 +1712,8 @@ static void *mock_airplay_copy_info(uintptr_t a0, uintptr_t a1, uintptr_t a2, ui
     g_mock_mut_dict_idx = 0u;
     g_mock_mut_data_idx = 0u;
     g_mock_arr_str_idx = 0u;
+    if (g_mock_info_seed_fn)
+        g_mock_info_seed_fn(&g_mock_info_dict);
     return &g_mock_info_dict;
 }
 static uint32_t mock_cf_str_type(void) { return FK_TYPE_STR; }
@@ -1690,14 +1728,14 @@ static int mock_cf_str_get_cstr(const void *str, char *buf, long buf_size, uint3
 }
 static void *mock_cf_arr_create_mut(const void *alloc, long cap, const void *cb) {
     (void)alloc; (void)cap; (void)cb;
-    struct fk_array *a = &g_mock_mut_arrs[(g_mock_mut_arr_idx++) & 3u];
+    struct fk_array *a = &g_mock_mut_arrs[(g_mock_mut_arr_idx++) & 7u];
     memset(a, 0, sizeof(*a));
     a->tag = FK_TYPE_ARRAY;
     return a;
 }
 static void mock_cf_arr_append(void *arr, const void *val) {
     struct fk_array *a = (struct fk_array *)arr;
-    if (!a || a->tag != FK_TYPE_ARRAY || a->count >= 4) return;
+    if (!a || a->tag != FK_TYPE_ARRAY || a->count >= 16) return;
     if (val && *(const uint32_t *)val != FK_TYPE_DICT && *(const uint32_t *)val != FK_TYPE_ARRAY) {
         char *dst = g_mock_arr_str_copy[(g_mock_arr_str_idx++) & 3u];
         strncpy(dst, (const char *)val, 31u);
@@ -1709,7 +1747,7 @@ static void mock_cf_arr_append(void *arr, const void *val) {
 }
 static void *mock_cf_dict_create_mut(const void *alloc, long cap, const void *kcb, const void *vcb) {
     (void)alloc; (void)cap; (void)kcb; (void)vcb;
-    struct fk_dict *d = &g_mock_mut_dicts[(g_mock_mut_dict_idx++) & 15u];
+    struct fk_dict *d = &g_mock_mut_dicts[(g_mock_mut_dict_idx++) & 31u];
     memset(d, 0, sizeof(*d));
     d->tag = FK_TYPE_DICT;
     return d;
@@ -1725,7 +1763,7 @@ static void mock_cf_dict_set_val(void *dict, const void *key, const void *val) {
             return;
         }
     }
-    if (d->count < 8u) {
+    if (d->count < 16u) {
         d->items[d->count].key = ks;
         d->items[d->count].ptr_val = (void *)(uintptr_t)val;
         d->items[d->count].is_i64 = 0;
@@ -3318,6 +3356,252 @@ int main(void) {
         if (strstr((const char *)(plf->data + p2_pos),
                    "WCP_CONN_CLOSE fd=32 age_ms=12000 modes=1 fb=1 td_cross=1 td_same=1") == NULL)
             return -108;
+    }
+
+    /* 14. Wireless /info audioFormats/audioLatencies convergence, INFO_SERVED feat & modesChanged appStates */
+    {
+        g_test_si_managed = "1";
+        struct vfile *alf = vfs_find("/vfs/wcp.log");
+        if (!alf)
+            return -109;
+
+        /* 14a. Seeded stock features + 3 stock audioLatencies (custom wildcard 91000/77000) */
+        size_t pos14 = alf->len;
+        g_mock_info_seed_fn = mock_seed_stock_info_with_lats;
+        void *res14 = AirPlayCopyServerInfo(0u, 0u, 0u, 0u);
+        g_mock_info_seed_fn = NULL;
+        if (res14 != &g_mock_info_dict)
+            return -110;
+
+        static const struct {
+            int64_t type;
+            const char *audio_type;
+            uint64_t in_fmts;
+            uint64_t out_fmts;
+        } exp_fmts[8] = {
+            { 100, "compatibility",     WCP_AFMT_PCM_16K_MONO,
+                                        WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+            { 101, "compatibility",     0ULL,
+                                        WCP_AFMT_PCM_16K_MONO },
+            { 100, "default",           WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                        WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+            { 100, "alert",             0ULL,
+                                        WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_48K_STEREO | WCP_AFMT_PCM_16K_MONO },
+            { 100, "telephony",         WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                        WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+            { 100, "speechRecognition", WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO,
+                                        WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+            { 101, "default",           0ULL,
+                                        WCP_AFMT_OPUS_16K_MONO | WCP_AFMT_PCM_16K_MONO },
+            { 102, "media",             0ULL,
+                                        WCP_AFMT_AAC_LC_48K_ST },
+        };
+
+        struct fk_array *afmts = (struct fk_array *)cf_dict_get_str_key(&g_mock_info_dict, "audioFormats");
+        if (!afmts || afmts->tag != FK_TYPE_ARRAY || afmts->count != 8)
+            return -111;
+        for (int i = 0; i < 8; ++i) {
+            void *e = afmts->elems[i];
+            int64_t et = -1, ein = 0, eout = 0;
+            char eat[32];
+            if (cf_dict_get_i64_str(e, "type", &et) != 0 || et != exp_fmts[i].type)
+                return -112;
+            if (cf_dict_get_cstr_str(e, "audioType", eat, sizeof(eat)) != 0 ||
+                strcmp(eat, exp_fmts[i].audio_type) != 0)
+                return -113;
+            int has_in = (cf_dict_get_i64_str(e, "audioInputFormats", &ein) == 0);
+            int has_out = (cf_dict_get_i64_str(e, "audioOutputFormats", &eout) == 0);
+            if (exp_fmts[i].in_fmts == 0ULL) {
+                if (has_in)
+                    return -114;
+            } else {
+                if (!has_in || (uint64_t)ein != exp_fmts[i].in_fmts)
+                    return -115;
+            }
+            if (!has_out || (uint64_t)eout != exp_fmts[i].out_fmts)
+                return -116;
+            if (((uint64_t)ein & WCP_AFMT_OPUS_48K_MONO) != 0ULL ||
+                ((uint64_t)eout & WCP_AFMT_OPUS_48K_MONO) != 0ULL)
+                return -117;
+            if ((et == 102 && strcmp(eat, "default") == 0) ||
+                (et == 100 && strcmp(eat, "media") == 0))
+                return -118;
+        }
+
+        struct fk_array *lats = (struct fk_array *)cf_dict_get_str_key(&g_mock_info_dict, "audioLatencies");
+        if (!lats || lats->tag != FK_TYPE_ARRAY || lats->count != 9)
+            return -119;
+        /* Stock 3 entries preserved at indices 0..2 */
+        {
+            int64_t lt = 0, lin = 0, lout = 0;
+            char lat_s[32];
+            if (cf_dict_get_i64_str(lats->elems[0], "type", &lt) == 0 ||
+                cf_dict_get_str_key(lats->elems[0], "audioType") != NULL ||
+                cf_dict_get_i64_str(lats->elems[0], "inputLatencyMicros", &lin) != 0 || lin != 91000 ||
+                cf_dict_get_i64_str(lats->elems[0], "outputLatencyMicros", &lout) != 0 || lout != 77000)
+                return -120;
+            if (cf_dict_get_i64_str(lats->elems[1], "type", &lt) != 0 || lt != 100 ||
+                cf_dict_get_cstr_str(lats->elems[1], "audioType", lat_s, sizeof(lat_s)) != 0 ||
+                strcmp(lat_s, "telephony") != 0 ||
+                cf_dict_get_i64_str(lats->elems[1], "inputLatencyMicros", &lin) != 0 || lin != 85000 ||
+                cf_dict_get_i64_str(lats->elems[1], "outputLatencyMicros", &lout) != 0 || lout != 80000)
+                return -121;
+            if (cf_dict_get_i64_str(lats->elems[2], "type", &lt) != 0 || lt != 100 ||
+                cf_dict_get_cstr_str(lats->elems[2], "audioType", lat_s, sizeof(lat_s)) != 0 ||
+                strcmp(lat_s, "speechRecognition") != 0 ||
+                cf_dict_get_i64_str(lats->elems[2], "inputLatencyMicros", &lin) != 0 || lin != 85000 ||
+                cf_dict_get_i64_str(lats->elems[2], "outputLatencyMicros", &lout) != 0 || lout != 80000)
+                return -122;
+        }
+        static const struct {
+            int64_t type;
+            const char *audio_type;
+            int has_in;
+            int64_t exp_in;
+            int64_t exp_out;
+        } exp_lats_seeded[6] = {
+            { 100, "compatibility", 1, 91000,  77000 },
+            { 100, "default",       1, 91000,  77000 },
+            { 100, "alert",         0, 0,      77000 },
+            { 101, "compatibility", 0, 0,      77000 },
+            { 101, "default",       0, 0,      77000 },
+            { 102, "media",         0, 0,     600000 },
+        };
+        for (int i = 0; i < 6; ++i) {
+            void *e = lats->elems[3 + i];
+            int64_t lt = -1, lin = -1, lout = -1;
+            char lat_s[32];
+            if (cf_dict_get_i64_str(e, "type", &lt) != 0 || lt != exp_lats_seeded[i].type)
+                return -123;
+            if (cf_dict_get_cstr_str(e, "audioType", lat_s, sizeof(lat_s)) != 0 ||
+                strcmp(lat_s, exp_lats_seeded[i].audio_type) != 0)
+                return -124;
+            int got_in = (cf_dict_get_i64_str(e, "inputLatencyMicros", &lin) == 0);
+            if (exp_lats_seeded[i].has_in) {
+                if (!got_in || lin != exp_lats_seeded[i].exp_in)
+                    return -125;
+            } else {
+                if (got_in)
+                    return -126;
+            }
+            if (cf_dict_get_i64_str(e, "outputLatencyMicros", &lout) != 0 ||
+                lout != exp_lats_seeded[i].exp_out)
+                return -127;
+        }
+        alf->data[alf->len] = '\0';
+        if (strstr((const char *)(alf->data + pos14), "feat=0x144140b80") == NULL)
+            return -128;
+
+        /* 14b. Absent old_lats falls back to base_in=95000, base_out=80000, 102/media=600000 */
+        int saved_fp = g_syms.fp_verified;
+        g_syms.fp_verified = 1;
+        pos14 = alf->len;
+        g_mock_info_seed_fn = mock_seed_stock_info_with_lats;
+        /* Verify fp_verified=1 sets bits 37|38 in INFO_SERVED feat=0x6144140b80 */
+        (void)AirPlayCopyServerInfo(0u, 0u, 0u, 0u);
+        g_mock_info_seed_fn = NULL;
+        g_syms.fp_verified = saved_fp;
+        alf->data[alf->len] = '\0';
+        if (strstr((const char *)(alf->data + pos14), "feat=0x6144140b80") == NULL)
+            return -129;
+
+        if (AirPlayCopyServerInfo(0u, 0u, 0u, 0u) != &g_mock_info_dict)
+            return -130;
+        lats = (struct fk_array *)cf_dict_get_str_key(&g_mock_info_dict, "audioLatencies");
+        if (!lats || lats->tag != FK_TYPE_ARRAY || lats->count != 6)
+            return -131;
+        static const struct {
+            int64_t type;
+            const char *audio_type;
+            int has_in;
+            int64_t exp_in;
+            int64_t exp_out;
+        } exp_lats_def[6] = {
+            { 100, "compatibility", 1, 95000,  80000 },
+            { 100, "default",       1, 95000,  80000 },
+            { 100, "alert",         0, 0,      80000 },
+            { 101, "compatibility", 0, 0,      80000 },
+            { 101, "default",       0, 0,      80000 },
+            { 102, "media",         0, 0,     600000 },
+        };
+        for (int i = 0; i < 6; ++i) {
+            void *e = lats->elems[i];
+            int64_t lt = -1, lin = -1, lout = -1;
+            char lat_s[32];
+            if (cf_dict_get_i64_str(e, "type", &lt) != 0 || lt != exp_lats_def[i].type ||
+                cf_dict_get_cstr_str(e, "audioType", lat_s, sizeof(lat_s)) != 0 ||
+                strcmp(lat_s, exp_lats_def[i].audio_type) != 0)
+                return -132;
+            int got_in = (cf_dict_get_i64_str(e, "inputLatencyMicros", &lin) == 0);
+            if (exp_lats_def[i].has_in ? (!got_in || lin != exp_lats_def[i].exp_in) : got_in)
+                return -133;
+            if (cf_dict_get_i64_str(e, "outputLatencyMicros", &lout) != 0 ||
+                lout != exp_lats_def[i].exp_out)
+                return -134;
+        }
+
+        /* 14c. modesChanged appStates summary logging (present & absent) */
+        struct fk_dict mc_r0, mc_r1, mc_a0, mc_params, mc_cmd;
+        struct fk_array mc_res_arr, mc_app_arr;
+        memset(&mc_r0, 0, sizeof(mc_r0));
+        mc_r0.tag = FK_TYPE_DICT;
+        mc_r0.items[0].key = "resourceID"; mc_r0.items[0].i64_val = 2; mc_r0.items[0].is_i64 = 1;
+        mc_r0.items[1].key = "entity";     mc_r0.items[1].i64_val = 1; mc_r0.items[1].is_i64 = 1;
+        mc_r0.count = 2u;
+        memset(&mc_r1, 0, sizeof(mc_r1));
+        mc_r1.tag = FK_TYPE_DICT;
+        mc_r1.items[0].key = "resourceID"; mc_r1.items[0].i64_val = 1; mc_r1.items[0].is_i64 = 1;
+        mc_r1.items[1].key = "entity";     mc_r1.items[1].i64_val = 1; mc_r1.items[1].is_i64 = 1;
+        mc_r1.count = 2u;
+        memset(&mc_res_arr, 0, sizeof(mc_res_arr));
+        mc_res_arr.tag = FK_TYPE_ARRAY;
+        mc_res_arr.elems[0] = &mc_r0;
+        mc_res_arr.elems[1] = &mc_r1;
+        mc_res_arr.count = 2;
+
+        memset(&mc_a0, 0, sizeof(mc_a0));
+        mc_a0.tag = FK_TYPE_DICT;
+        mc_a0.items[0].key = "appStateID"; mc_a0.items[0].i64_val = 1; mc_a0.items[0].is_i64 = 1;
+        mc_a0.items[1].key = "entity";     mc_a0.items[1].i64_val = 1; mc_a0.items[1].is_i64 = 1;
+        mc_a0.count = 2u;
+        memset(&mc_app_arr, 0, sizeof(mc_app_arr));
+        mc_app_arr.tag = FK_TYPE_ARRAY;
+        mc_app_arr.elems[0] = &mc_a0;
+        mc_app_arr.count = 1;
+
+        memset(&mc_params, 0, sizeof(mc_params));
+        mc_params.tag = FK_TYPE_DICT;
+        mc_params.items[0].key = "resources"; mc_params.items[0].ptr_val = &mc_res_arr;
+        mc_params.items[1].key = "appStates"; mc_params.items[1].ptr_val = &mc_app_arr;
+        mc_params.count = 2u;
+
+        memset(&mc_cmd, 0, sizeof(mc_cmd));
+        mc_cmd.tag = FK_TYPE_DICT;
+        mc_cmd.items[0].key = "type";   mc_cmd.items[0].ptr_val = (void *)"modesChanged";
+        mc_cmd.items[1].key = "params"; mc_cmd.items[1].ptr_val = &mc_params;
+        mc_cmd.count = 2u;
+
+        pos14 = alf->len;
+        int saw14 = 0;
+        if (handle_inbound_iap_command_ex((const uint8_t *)&mc_cmd, (uint32_t)sizeof(mc_cmd), 0, &saw14) != 0 ||
+            saw14 != 1)
+            return -135;
+        alf->data[alf->len] = '\0';
+        if (strstr((const char *)(alf->data + pos14),
+                   "HTTP_CMD type=modesChanged nres=2 r0=2/1 r1=1/1 napp=1 a0=1/1") == NULL)
+            return -136;
+
+        /* Case B: modesChanged without params/appStates */
+        mc_cmd.count = 1u;
+        pos14 = alf->len;
+        saw14 = 0;
+        if (handle_inbound_iap_command_ex((const uint8_t *)&mc_cmd, (uint32_t)sizeof(mc_cmd), 0, &saw14) != 0 ||
+            saw14 != 1)
+            return -137;
+        alf->data[alf->len] = '\0';
+        if (strstr((const char *)(alf->data + pos14),
+                   "HTTP_CMD type=modesChanged nres=-1 r0=-1/-1 r1=-1/-1 napp=-1 a0=-1/-1") == NULL)
+            return -138;
     }
     g_test_si_managed = NULL;
 
