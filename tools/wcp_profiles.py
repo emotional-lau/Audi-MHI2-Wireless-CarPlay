@@ -31,6 +31,7 @@ class CmProfile:
     patches: dict[int, tuple[int, int]]
     count_func: int
     count_caller: int
+    pf_path_patches: tuple[tuple[int, bytes, bytes], ...]
     expected_changed_offsets: tuple[int, ...]
 
 
@@ -111,7 +112,20 @@ P0916_PROFILE = FirmwareProfile(
         },
         count_func=0x1328f8,
         count_caller=0x16e230,
-        expected_changed_offsets=tuple(list(range(0x328f8, 0x328fc)) + list(range(0x61060, 0x61063))),
+        pf_path_patches=(
+            (0xaa37a, b'/etc/pf.conf\x00', b'/tmp/pf.conf\x00'),
+            (0xaaf56, b'/etc/pf.mlan0.conf\x00', b'/tmp/pf.mlan0.conf\x00'),
+            (0xab7ee, b'/etc/pf.ppp0.conf\x00', b'/tmp/pf.ppp0.conf\x00'),
+            (0xab852, b'/etc/pf.ecm0.conf\x00', b'/tmp/pf.ecm0.conf\x00'),
+        ),
+        expected_changed_offsets=tuple(
+            list(range(0x328f8, 0x328fc))
+            + list(range(0x61060, 0x61063))
+            + list(range(0xaa37b, 0xaa37e))
+            + list(range(0xaaf57, 0xaaf5a))
+            + list(range(0xab7ef, 0xab7f2))
+            + list(range(0xab853, 0xab856))
+        ),
     ),
     si=SiProfile(
         sha256=EXPECTED_SI_SHA,
@@ -215,7 +229,20 @@ K0730_052PROD_PROFILE = FirmwareProfile(
         },
         count_func=0x133410,
         count_caller=0x16ed84,
-        expected_changed_offsets=tuple(list(range(0x33410, 0x33414)) + list(range(0x62ae0, 0x62ae3))),
+        pf_path_patches=(
+            (0xaa4ba, b'/etc/pf.conf\x00', b'/tmp/pf.conf\x00'),
+            (0xab10e, b'/etc/pf.mlan0.conf\x00', b'/tmp/pf.mlan0.conf\x00'),
+            (0xabf4e, b'/etc/pf.ppp0.conf\x00', b'/tmp/pf.ppp0.conf\x00'),
+            (0xabfb2, b'/etc/pf.ecm0.conf\x00', b'/tmp/pf.ecm0.conf\x00'),
+        ),
+        expected_changed_offsets=tuple(
+            list(range(0x33410, 0x33414))
+            + list(range(0x62ae0, 0x62ae3))
+            + list(range(0xaa4bb, 0xaa4be))
+            + list(range(0xab10f, 0xab112))
+            + list(range(0xabf4f, 0xabf52))
+            + list(range(0xabfb3, 0xabfb6))
+        ),
     ),
     si=SiProfile(
         sha256='4c6a5beb6e0d6b82ab423166c7f4e5108c7cb41406cc36542d0eddb8f2a4f81b',
@@ -463,7 +490,20 @@ AUG22_MU1438_PROFILE = FirmwareProfile(
         },
         count_func=0x1318e0,
         count_caller=0x16b334,
-        expected_changed_offsets=tuple(list(range(0x318e0, 0x318e4)) + list(range(0x5fc94, 0x5fc97))),
+        pf_path_patches=(
+            (0xa7372, b'/etc/pf.conf\x00', b'/tmp/pf.conf\x00'),
+            (0xa77c6, b'/etc/pf.mlan0.conf\x00', b'/tmp/pf.mlan0.conf\x00'),
+            (0xa791e, b'/etc/pf.ppp0.conf\x00', b'/tmp/pf.ppp0.conf\x00'),
+            (0xa7982, b'/etc/pf.ecm0.conf\x00', b'/tmp/pf.ecm0.conf\x00'),
+        ),
+        expected_changed_offsets=tuple(
+            list(range(0x318e0, 0x318e4))
+            + list(range(0x5fc94, 0x5fc97))
+            + list(range(0xa7373, 0xa7376))
+            + list(range(0xa77c7, 0xa77ca))
+            + list(range(0xa791f, 0xa7922))
+            + list(range(0xa7983, 0xa7986))
+        ),
     ),
     si=SiProfile(
         sha256='dabdac3fb3625547b4aec91abdc3c217ab369edf7779c72c7823759fcae8ccf7',
@@ -753,7 +793,8 @@ _PROFILES: dict[str, FirmwareProfile] = {
 def resolve_profile(name: str = 'p0916') -> FirmwareProfile:
     if name in RESERVED_PROFILES:
         raise ValueError(
-            f"profile '{name}' is reserved; build profile is not yet enabled"
+            f"profile '{name}' is reserved; static addresses are documented in "
+            f"docs/K0730-PORTING-ASSESSMENT.md but build profile is not yet enabled"
         )
     if name not in _PROFILES:
         raise ValueError(f"unknown profile '{name}' (supported: {', '.join(SUPPORTED_PROFILES)})")

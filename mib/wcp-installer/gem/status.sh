@@ -12,8 +12,9 @@ ota_base="${WCP_ROOT}/mnt/ota/mhi2_wcp"
 ram="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
 echo '=== MHI2 Wireless CarPlay - Status ==='
-echo 'Free & Open Source (GPLv3)'
-echo 'Official download is free.'
+echo 'Free & Open Source (GNU GPLv3)'
+echo 'If you paid for this software, you were scammed.'
+echo 'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
 echo 'Running: checking system status ...'
 echo '----------------------------------------'
 
@@ -105,6 +106,32 @@ if [ -r "$ram/wifi_psk.src" ]; then
     fi
 fi
 echo "Wi-Fi PSK src : $psk_src"
+if [ -r "$ram/wifi_ap_acs.state" ] && [ -s "$ram/wifi_ap_acs.state" ]; then
+    acs_parsed=$(awk '
+        NR == 1 {
+            sub(/\r$/, "")
+            st = $1
+            mode = "unknown"
+            ch = "unknown"
+            for (i = 2; i <= NF; i++) {
+                if (substr($i, 1, 5) == "mode=") mode = substr($i, 6)
+                else if (substr($i, 1, 3) == "ch=") ch = substr($i, 4)
+            }
+            print st " " mode " " ch
+            exit
+        }' "$ram/wifi_ap_acs.state" 2>/dev/null)
+    acs_st=${acs_parsed%% *}
+    acs_rest=${acs_parsed#* }
+    acs_mode=${acs_rest%% *}
+    acs_ch=${acs_rest#* }
+    if [ "$acs_st" = ok ]; then
+        echo "Wi-Fi AP heal : ok (mode=${acs_mode:-unknown} ch=${acs_ch:-unknown})"
+        echo 'Wi-Fi AP tip  : Set fixed ch 1/6/11 in GEM to avoid relapse.'
+    else
+        echo "Wi-Fi AP heal : WARN auto-ch=0 failed (ch=${acs_ch:-unknown})"
+        echo 'Wi-Fi AP tip  : Set fixed ch 1/6/11 in GEM and reboot MMI.'
+    fi
+fi
 echo '----------------------------------------'
 echo '[DONE] Status check complete. Press BACK to exit.'
 exit 0

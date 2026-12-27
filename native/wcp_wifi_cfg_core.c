@@ -865,15 +865,46 @@ int wcp_wcfg_parse_uaputl_cfg(const char *text, size_t text_len,
             if (wcp_wcfg_parse_hex32(val, vlen, out->pmk))
                 out->has_pmk = 1;
         } else if (llen >= 8u && memcmp(ln, "Channel=", 8u) == 0) {
+            const char *val = ln + 8u;
+            size_t vlen = llen - 8u;
+            size_t comma_pos = vlen;
+            for (size_t i = 0u; i < vlen; ++i) {
+                if (val[i] == ',') {
+                    comma_pos = i;
+                    break;
+                }
+            }
             int ch = 0;
-            if (parse_uint_dec(ln + 8u, llen - 8u, &ch)) {
-                out->channel = ch;
-                out->has_channel = 1;
+            if (comma_pos == vlen) {
+                if (parse_uint_dec(val, vlen, &ch)) {
+                    out->channel = ch;
+                    out->has_channel = 1;
+                }
+            } else {
+                int mode = 0;
+                if (parse_uint_dec(val, comma_pos, &ch) &&
+                    parse_uint_dec(val + comma_pos + 1u, vlen - comma_pos - 1u, &mode)) {
+                    out->channel = ch;
+                    out->has_channel = 1;
+                }
             }
         }
     }
 
     return (out->has_ssid || out->has_pmk || out->has_channel) ? 1 : 0;
+}
+
+int wcp_wcfg_match_live_ssid(const struct wcp_uaputl_cfg *uap_cfg,
+                             const char *env_ssid)
+{
+    if (uap_cfg == NULL || !uap_cfg->has_ssid || env_ssid == NULL || env_ssid[0] == '\0')
+        return -1;
+    size_t elen = 0u;
+    while (env_ssid[elen] != '\0')
+        ++elen;
+    if (elen != uap_cfg->ssid_len)
+        return 0;
+    return wcp_wcfg_ct_equal(uap_cfg->ssid, env_ssid, elen) ? 1 : 0;
 }
 
 /* ---------------- Validation & Cross-Check ---------------- */

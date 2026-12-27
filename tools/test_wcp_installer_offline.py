@@ -336,6 +336,10 @@ def build_pkg(pkg_dir: Path, *, payload_tag: bytes = b'V1', profile: str = 'p091
     assert files[stager.BUNDLE_MARKER] == b'mhi2_wcp_bundle\n'
     assert b'"MHI2 Wireless CarPlay"' in files['gem/y_mhi2_wcp.esd']
     assert b'screen =>MHI2_WCP<= main' in files['gem/y_mhi2_wcp.esd']
+    assert b'"MHI2 Wireless CarPlay (Free & Open Source, GNU GPLv3)"' in files['gem/y_mhi2_wcp.esd']
+    assert b'"If you paid for this software, you were scammed."' in files['gem/y_mhi2_wcp.esd']
+    assert b'"Author: emotional-lau"' in files['gem/y_mhi2_wcp.esd']
+    assert b'"Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay"' in files['gem/y_mhi2_wcp.esd']
     assert len(files['manifest.txt'].splitlines()) == 19
     assert set(files) == {*binary_sha1, *stager.TEXT_FILES, 'manifest.txt',
                           'wcp_installer.sh', 'ACTION.txt', stager.BUNDLE_MARKER}
@@ -541,7 +545,11 @@ def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916
         # 1. CHECK on stock
         r1 = run_sh(sh_bin, installer, ['check', '--pkg-dir', pkg.as_posix(), '--sd-dir', sd.as_posix()], root, mock_bin)
         assert 'MHI2 WCP CHECK: PASS' in r1.stdout
-        notice = 'Free & Open Source (GPLv3)\nOfficial download is free.'
+        notice = (
+            'Free & Open Source (GNU GPLv3)\n'
+            'If you paid for this software, you were scammed.\n'
+            'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
+        )
         assert r1.stdout.count(notice) == 1
         assert 'Install state : stock' in r1.stdout
         assert f'sha1={cover_sha_before}' in r1.stdout
@@ -715,7 +723,11 @@ def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916
         )
         (sd / 'MHI2_WCP_GRAB_CORES.TXT').write_text('\n', encoding='utf-8')
         g_exp_core = run_sh(sh_bin, gem_dir / 'export_logs.sh', [], root, mock_bin)
-        assert 'Core grab ->' in g_exp_core.stdout and 'copied=2' in g_exp_core.stdout
+        assert 'Result : Core grab ->' in g_exp_core.stdout
+        assert 'Core grab: copied=2 (trigger removed)' in g_exp_core.stdout
+        for cg_line in g_exp_core.stdout.splitlines():
+            if cg_line.startswith('Core grab:'):
+                assert len(cg_line) <= 64, f'Core grab line too wide: {cg_line!r}'
         assert not (sd / 'MHI2_WCP_GRAB_CORES.TXT').exists()
         exported2 = sd / 'MHI2_WCP_LOGS/export-02'
         hooks_exp = (exported2 / 'hooks.log').read_text(encoding='utf-8')
@@ -1075,11 +1087,45 @@ def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916
         assert w_swdl.stdout.strip() == 'ORIG:smartphone_integrator:-sm-id 353'
         (wroot / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
 
-        # Guardrail 2a: local disabled flag
+        # Guardrail 2a: local disabled flag (must not generate /tmp/pf.*.conf)
         (wroot / 'mnt/ota/mhi2_wcp/disabled').write_text('1\n', encoding='utf-8')
         w_dis = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
         assert w_dis.stdout.strip() == 'ORIG:connectionmanager:connectionmanager 0'
+        assert not (wroot / 'tmp/pf.conf').exists()
         (wroot / 'mnt/ota/mhi2_wcp/disabled').unlink()
+
+        # connectionmanager normal path + missing daemon / missing /tmp/pf.conf guardrails
+        w_cm_miss_d = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
+        assert w_cm_miss_d.stdout.strip() == 'ORIG:connectionmanager:connectionmanager 0'
+        shutil.copyfile(PKG_SRC / 'runtime/wcp_daemon.sh', wroot / 'mnt/app/mhi2_wcp/wcp_daemon.sh')
+        (wroot / 'mnt/app/mhi2_wcp/wcp_daemon.sh').chmod(0o755)
+        w_cm_no_pf = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
+        assert w_cm_no_pf.stdout.strip() == 'ORIG:connectionmanager:connectionmanager 0'
+        (wroot / 'etc').mkdir(parents=True, exist_ok=True)
+        w_pf_stock = (
+            'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }\n'
+            'queue control_out bandwidth 10%\n'
+            'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)\n'
+            'block in quick on $wlan_if from any to ($wlan_if)\n'
+            'anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>\n'
+            'anchor mmi_data out on $ppp_if from ($ppp_if) to any\n'
+        )
+        w_pf_ext = (
+            'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }\n'
+            'queue control_out bandwidth 10%\n'
+            'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)\n'
+            'block in quick on $wlan_if from any to ($wlan_if)\n'
+            'anchor dns_data out on $ext_if from ($ext_if) to <dns_server>\n'
+            'anchor wlan_data in on $wlan_if from ($wlan_if:network) to any\n'
+            'anchor mmi_data out on $ext_if from ($ext_if) to any\n'
+        )
+        (wroot / 'etc/pf.conf').write_text(w_pf_stock, encoding='utf-8', newline='\n')
+        for ext_pf in ('pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            (wroot / 'etc' / ext_pf).write_text(w_pf_ext, encoding='utf-8', newline='\n')
+        w_cm_ok = run_sh(sh_bin, wroot / 'mnt/app/eso/bin/apps/connectionmanager', ['connectionmanager', '0'], wroot, mock_bin, extra_env=wrap_env)
+        assert w_cm_ok.stdout.strip() == 'PATCHED:connectionmanager:connectionmanager 0'
+        for pf_f in ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            assert '5000:5001' in (wroot / 'tmp' / pf_f).read_text(encoding='utf-8')
 
         # Guardrail 2b: external SD mhi2_wcp_disable and legacy p0916_wcp_disable
         for dis_name in ('mhi2_wcp_disable', 'p0916_wcp_disable'):
@@ -1100,6 +1146,10 @@ def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916
             'btstack: exec_target',
             'smartphone_integrator: fallback_orig reason=ooc_not_normal',
             'connectionmanager: fallback_orig reason=disabled',
+            'connectionmanager: fallback_orig reason=missing_daemon',
+            'connectionmanager: fallback_orig reason=pf_tmp_missing',
+            'connectionmanager: pf_tmp=ok(4/4)',
+            'connectionmanager: exec_target',
             'btstack: fallback_orig reason=ext_disable_sda0',
             'connectionmanager: fallback_orig reason=missing_target',
         ):
@@ -1174,7 +1224,18 @@ esac
 exit 0
 """,
             'ifconfig': '#!/bin/sh\necho "uap0: flags=8843"\necho "        address: 02:11:22:33:44:55"\nexit 0\n',
-            'pfctl': '#!/bin/sh\necho "pfctl $*" >> "$WCP_ROOT/.dmock_cmds.log"\nexit 0\n',
+            'pfctl': """#!/bin/sh
+echo "pfctl $*" >> "$WCP_ROOT/.dmock_cmds.log"
+if [ "$1" = "-sr" ] && [ "${WCP_TEST_MOCK_PFCTL_SR_ACTIVE:-0}" = 1 ]; then
+  echo "pass in quick on uap0 proto tcp from any to (uap0) port 5000:5001 keep state (if-bound) allow-opts"
+fi
+if [ "$1" = "-nf" ] && [ -n "${WCP_TEST_MOCK_PFCTL_NF_FAIL_SUBSTR:-}" ]; then
+  case "$2" in
+    *"$WCP_TEST_MOCK_PFCTL_NF_FAIL_SUBSTR"*) exit 1 ;;
+  esac
+fi
+exit 0
+""",
             'sync': '#!/bin/sh\nexit 0\n',
             'pidin': '#!/bin/sh\nexit 0\n',
             'df': '#!/bin/sh\necho "/dev/sysramdisk0t77 20479 400 20079 2% /ramdisk/"\nexit 0\n',
@@ -1942,6 +2003,359 @@ fi
         hlog_9q = (dram / 'hooks.log').read_text(encoding='utf-8')
         assert 'app_hook_boot' in hlog_9q and 'ota_hook_session_start' in hlog_9q and 'ota_hook_session_stop' in hlog_9q
         print('PASS: hooks.d/ zero-intrusion, 3 event edges, env vars & failure isolation verified.', flush=True)
+
+        # 9r: 4-file /tmp/pf.*.conf differential generation, pfctl -nf fallback, already_active anti-overwrite & RESTORE overwrite
+        pf_stock_base = (
+            'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }\n'
+            'queue control_out bandwidth 10%\n'
+            'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)\n'
+            'pass in quick on $dbg_if proto udp from any port bootp to any port bootpc keep state queue ack_ack\n'
+            'block in quick on $wlan_if from any to ($wlan_if)\n'
+            'anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>\n'
+            'anchor wlan_data in on $wlan_if from ($wlan_if:network) to any\n'
+            'anchor mmi_data out on $ppp_if from ($ppp_if) to any\n'
+        )
+        pf_stock_ext = (
+            'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }\n'
+            'queue control_out bandwidth 10%\n'
+            'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)\n'
+            'pass in quick on $dbg_if proto udp from any port bootp to any port bootpc keep state queue ack_ack\n'
+            'block in quick on $wlan_if from any to ($wlan_if)\n'
+            'anchor dns_data out on $ext_if from ($ext_if) to <dns_server>\n'
+            'anchor wlan_data in on $wlan_if from ($wlan_if:network) to any\n'
+            'anchor mmi_data out on $ext_if from ($ext_if) to any\n'
+        )
+        (droot / 'etc/pf.conf').write_text(pf_stock_base, encoding='utf-8', newline='\n')
+        for ext_name in ('pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            (droot / 'etc' / ext_name).write_text(pf_stock_ext, encoding='utf-8', newline='\n')
+        shutil.rmtree(droot / 'tmp', ignore_errors=True)
+
+        r_pf_all = run_sh(sh_bin, daemon_sh, ['gen_pf_all'], droot, dmock)
+        assert r_pf_all.stdout.strip() == 'ok(4/4)', r_pf_all.stdout
+        tmp_pf_conf = (droot / 'tmp/pf.conf').read_text(encoding='utf-8')
+        assert 'altq ' not in tmp_pf_conf and 'queue' not in tmp_pf_conf
+        assert 'block drop in quick on $wlan_if inet proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain' in tmp_pf_conf
+        assert 'block drop in quick on $wlan_if from ($wlan_if:network) to any' in tmp_pf_conf
+        assert tmp_pf_conf.index('port { 5000:5001,') < tmp_pf_conf.index('block in quick on $wlan_if from any to ($wlan_if)')
+        for ext_name in ('pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            ext_txt = (droot / 'tmp' / ext_name).read_text(encoding='utf-8')
+            assert 'altq ' not in ext_txt and 'queue' not in ext_txt, f'leftover queue in {ext_name}: {ext_txt}'
+            assert ext_txt.index('port { 5000:5001,') < ext_txt.index('block in quick on $wlan_if from any to ($wlan_if)')
+            assert 'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts\n' in ext_txt
+            assert 'block drop in quick on $wlan_if from ($wlan_if:network) to any' not in ext_txt
+            assert 'anchor dns_data out on $ext_if' in ext_txt
+            assert 'anchor mmi_data out on $ext_if' in ext_txt
+            assert 'anchor wlan_data in on $wlan_if' in ext_txt
+
+        # Single-file pfctl -nf failure -> partial(3/4) and exact stock fallback for failing file
+        r_pf_part = run_sh(
+            sh_bin, daemon_sh, ['gen_pf_all'], droot, dmock,
+            extra_env={'WCP_TEST_MOCK_PFCTL_NF_FAIL_SUBSTR': 'pf.mlan0.conf'},
+        )
+        assert r_pf_part.stdout.strip() == 'partial(3/4)', r_pf_part.stdout
+        assert (droot / 'tmp/pf.mlan0.conf').read_text(encoding='utf-8') == pf_stock_ext
+        assert '5000:5001' in (droot / 'tmp/pf.ecm0.conf').read_text(encoding='utf-8')
+        assert not list((droot / 'tmp').glob('*.tmp.*'))
+
+        # All-files pfctl -nf failure -> fallback(4/4) and all 4 match stock
+        r_pf_fb = run_sh(
+            sh_bin, daemon_sh, ['gen_pf_all'], droot, dmock,
+            extra_env={'WCP_TEST_MOCK_PFCTL_NF_FAIL_SUBSTR': 'pf.'},
+        )
+        assert r_pf_fb.stdout.strip() == 'fallback(4/4)', r_pf_fb.stdout
+        assert (droot / 'tmp/pf.conf').read_text(encoding='utf-8') == pf_stock_base
+        for ext_name in ('pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            assert (droot / 'tmp' / ext_name).read_text(encoding='utf-8') == pf_stock_ext
+
+        # setup_wireless_ap() already_active anti-overwrite (neither loads /tmp/pf.conf nor overwrites on stop)
+        for f in ('daemon.log', 'daemon.stop', 'wifi_ie.slot'):
+            (dram / f).unlink(missing_ok=True)
+        (droot / '.dmock_cmds.log').write_text('', encoding='utf-8')
+        proc_9r = subprocess.Popen(
+            [sh_bin, daemon_sh.as_posix()],
+            env={
+                **os.environ,
+                'WCP_ROOT': droot.as_posix(),
+                'WCP_TEST_PATH': to_msys_path(dmock_9k),
+                'WCP_SKIP_BOOT_STAGGER': '1',
+                'WCP_TEST_MOCK_BSS_FLAG_FILE': bss_flag.as_posix(),
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+                'WCP_TEST_MOCK_PSK_OUT': f'WPA passphrase = {pmk_64}',
+                'WCP_TEST_MOCK_PFCTL_SR_ACTIVE': '1',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        dl_9r = time.time() + 10.0
+        while time.time() < dl_9r:
+            if (dram / 'daemon.log').is_file() and 'pf_wireless=already_active' in (dram / 'daemon.log').read_text(encoding='utf-8'):
+                break
+            time.sleep(0.1)
+        (dram / 'daemon.stop').write_text('', encoding='utf-8')
+        proc_9r.wait(timeout=10)
+        assert proc_9r.returncode == 0
+        dlog_9r = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'pf_wireless=already_active' in dlog_9r and 'pf_wireless=loaded' not in dlog_9r, dlog_9r
+        cmds_9r = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'pfctl -f ' not in cmds_9r, f'Unexpected pfctl -f when already_active: {cmds_9r}'
+
+        # RESTORE atomically overwrites existing /tmp/pf.*.conf with stock /etc/pf.*.conf (does not unlink)
+        rest_pf_root = td_path / 'rest_pf_tmp'
+        for rel in (
+            'mnt/app/eso/bin/apps',
+            'mnt/app/eso/hmi/engdefs',
+            'mnt/app/mhi2_wcp',
+            'mnt/ota/mhi2_wcp',
+            'ramdisk/p0916-btstack-trial',
+            'etc',
+            'tmp',
+            'net/rcc/mnt/efs-persist/SWDL',
+            'dev/ooc',
+        ):
+            (rest_pf_root / rel).mkdir(parents=True, exist_ok=True)
+        (rest_pf_root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt').write_text(f'{primary_train}\n', encoding='utf-8')
+        (rest_pf_root / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
+        for pf_f, stock_body in (
+            ('pf.conf', pf_stock_base),
+            ('pf.ecm0.conf', pf_stock_ext),
+            ('pf.mlan0.conf', pf_stock_ext),
+            ('pf.ppp0.conf', pf_stock_ext),
+        ):
+            (rest_pf_root / 'etc' / pf_f).write_text(stock_body, encoding='utf-8', newline='\n')
+            (rest_pf_root / 'tmp' / pf_f).write_text('# wireless patched\n', encoding='utf-8', newline='\n')
+        r_rest_pf = run_sh(
+            sh_bin,
+            pkg_v2 / 'wcp_installer.sh',
+            ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', sd.as_posix()],
+            rest_pf_root,
+            dmock,
+            extra_env={'WCP_TEST_PATH': f'{to_msys_path(dmock)}:{to_msys_path(mock_bin)}'},
+        )
+        assert 'MHI2 WCP RESTORE: PASS' in r_rest_pf.stdout
+        for pf_f, stock_body in (
+            ('pf.conf', pf_stock_base),
+            ('pf.ecm0.conf', pf_stock_ext),
+            ('pf.mlan0.conf', pf_stock_ext),
+            ('pf.ppp0.conf', pf_stock_ext),
+        ):
+            assert (rest_pf_root / 'tmp' / pf_f).is_file()
+            assert (rest_pf_root / 'tmp' / pf_f).read_text(encoding='utf-8') == stock_body
+        assert not list((rest_pf_root / 'tmp').glob('*.restore.*'))
+        print('PASS: 4-file /tmp/pf.*.conf generation, fallback, already_active & RESTORE overwrite verified.', flush=True)
+
+        # 9s: CLU8P bare Channel=0 self-heal (Option 1 + Option 3 fallback), single-boot fuse, zero-trigger matrix & wcp_rearm hot channel refresh
+        dmock_acs = td_path / 'dmock_acs'
+        shutil.copytree(dmock_9k, dmock_acs, dirs_exist_ok=True)
+        acs_state_dir = td_path / 'acs_mock_state'
+        acs_state_dir.mkdir(parents=True, exist_ok=True)
+        (dmock_acs / 'uaputl').write_text(
+            """#!/bin/sh
+echo "uaputl $*" >> "$WCP_ROOT/.dmock_cmds.log"
+st_dir="$WCP_TEST_ACS_STATE_DIR"
+case "$*" in
+  *"sys_cfg_bss_status"*)
+    echo "BSS status = $(cat "$st_dir/bss" 2>/dev/null || echo Started)"
+    ;;
+  *"bss_stop"*)
+    echo "Stopped" > "$st_dir/bss"
+    ;;
+  *"bss_start"*)
+    echo "Started" > "$st_dir/bss"
+    ;;
+  *"sys_config "*)
+    cfg_arg=$4
+    ch_line=$(awk '/^[ \t]*Channel=/ { sub(/^[ \t]*Channel=/, ""); sub(/\r$/, ""); sub(/[ \t]+$/, ""); print; exit }' "$cfg_arg" 2>/dev/null)
+    ssid_line=$(awk '/^[ \t]*SSID=/ { sub(/^[ \t]*SSID=/, ""); sub(/\r$/, ""); sub(/^"/, ""); sub(/"$/, ""); print; exit }' "$cfg_arg" 2>/dev/null)
+    psk_line=$(awk '/^[ \t]*PSK=/ { sub(/^[ \t]*PSK=/, ""); sub(/\r$/, ""); print; exit }' "$cfg_arg" 2>/dev/null)
+    echo "sys_config_seen ch=$ch_line file=$cfg_arg" >> "$WCP_ROOT/.dmock_cmds.log"
+    fail_mode="${WCP_TEST_ACS_FAIL_MODE:-none}"
+    if [ "$fail_mode" = "all" ]; then
+      echo "ERR: sys_config failed"
+      exit 1
+    fi
+    if [ "$fail_mode" = "0,1" ] && [ "$ch_line" = "0,1" ]; then
+      echo "ERR: Channel mode 0,1 rejected"
+      exit 0
+    fi
+    if [ "$ch_line" = "0,1" ]; then
+      echo "${WCP_TEST_ACS_PICKED_CH:-1}" > "$st_dir/ch"
+    else
+      echo "$ch_line" > "$st_dir/ch"
+    fi
+    echo "$ssid_line" > "$st_dir/ssid"
+    echo "$psk_line" > "$st_dir/psk"
+    echo "Setting config successful"
+    ;;
+  *"sys_cfg_channel"*)
+    echo "Channel = $(cat "$st_dir/ch" 2>/dev/null || echo 6)"
+    ;;
+  *"sys_cfg_ssid"*)
+    echo "SSID = $(cat "$st_dir/ssid" 2>/dev/null || echo MarvellDefault16)"
+    ;;
+  *"sys_cfg_wpa_passphrase"*)
+    echo "WPA passphrase = $(cat "$st_dir/psk" 2>/dev/null || echo None)"
+    ;;
+  *"sta_list"*)
+    echo "Number of STA = 0"
+    ;;
+  *"sys_cfg_custom_ie"*)
+    if [ "$#" -le 3 ]; then
+      echo "Querying custom IE successful"
+      i=0
+      while [ "$i" -le 13 ]; do
+        echo "Index [$i]"
+        echo "Management Subtype Mask = 0x00"
+        echo "IE Buffer: len=0"
+        i=$((i + 1))
+      done
+    else
+      echo "custom IE setting successful"
+    fi
+    ;;
+esac
+exit 0
+""",
+            encoding='utf-8',
+            newline='\n',
+        )
+        (dmock_acs / 'uaputl').chmod(0o755)
+        shutil.copyfile(PKG_SRC / 'gem/export_logs.sh', droot / 'mnt/app/mhi2_wcp/gem/export_logs.sh')
+        (droot / 'mnt/app/mhi2_wcp/gem/export_logs.sh').chmod(0o755)
+        (droot / 'fs/sda0').mkdir(parents=True, exist_ok=True)
+        (droot / 'tmp').mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(droot / 'mnt/app/mhi2_wcp/hooks.d', ignore_errors=True)
+        shutil.rmtree(droot / 'mnt/ota/mhi2_wcp/hooks.d', ignore_errors=True)
+
+        def reset_acs_case(cfg_ch: str, live_ssid: str, live_psk: str, live_ch: str, *, clear_fuse: bool = True):
+            (droot / 'tmp/uaputl.cfg').write_text(
+                f'ap_config={{\n RadioControl=1\n Channel={cfg_ch}\n SSID="Audi_MMI_TEST"\n BroadcastSSID=1\n Protocol=32\n PSK={pmk_64}\n}}\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            (acs_state_dir / 'bss').write_text('Started\n', encoding='utf-8')
+            (acs_state_dir / 'ch').write_text(f'{live_ch}\n', encoding='utf-8')
+            (acs_state_dir / 'ssid').write_text(f'{live_ssid}\n', encoding='utf-8')
+            (acs_state_dir / 'psk').write_text(f'{live_psk}\n', encoding='utf-8')
+            (droot / '.dmock_cmds.log').write_text('', encoding='utf-8')
+            to_clean = ['wifi.once', 'wifi_psk.src', 'wifi_cfg.diag', 'daemon.log', 'wifi_ie.slot', 'daemon.stop', 'uaputl_acs.cfg.tmp']
+            if clear_fuse:
+                to_clean.extend(['wifi_ap_acs.tried', 'wifi_ap_acs.state'])
+            for fn in to_clean:
+                (dram / fn).unlink(missing_ok=True)
+            (dram / 'wcp_bt_mac.txt').write_text('A1:B2:C3:D4:E5:F6\n', encoding='utf-8', newline='\n')
+
+        acs_env_base = {
+            **base_denv,
+            'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix(),
+            'WCP_TEST_MOCK_WCFG_OK': '1',
+        }
+
+        # 9s-1: Bare Channel=0 + mismatched live SSID -> 0,1 self-heal succeeds, IE after bss_start, status.sh + export_logs.sh, single-boot fuse
+        reset_acs_case('0', 'MarvellDefault16', 'None', '6', clear_fuse=True)
+        run_sh(sh_bin, daemon_sh, [], droot, dmock_acs, extra_env={**acs_env_base, 'WCP_TEST_ACS_PICKED_CH': '1'})
+        assert not (dram / 'uaputl_acs.cfg.tmp').exists(), 'Temporary ACS config file must be deleted immediately'
+        assert (dram / 'wifi_ap_acs.tried').is_file()
+        assert (dram / 'wifi_ap_acs.state').read_text(encoding='utf-8').strip() == 'ok mode=0,1 ch=1'
+        dlog_9s1 = (dram / 'daemon.log').read_text(encoding='utf-8')
+        assert 'wifi_ap_acs_heal=ok mode=0,1 ch=1' in dlog_9s1, dlog_9s1
+        for secret in ('Audi_MMI_TEST', 'MarvellDefault16', pmk_64):
+            assert secret not in dlog_9s1, f'Secret leaked in daemon.log: {secret}'
+        cmds_9s1 = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'sys_config_seen ch=0,1' in cmds_9s1, cmds_9s1
+        assert cmds_9s1.index('bss_stop') < cmds_9s1.index('sys_config ') < cmds_9s1.index('bss_start') < cmds_9s1.index('sys_cfg_custom_ie 0 0x12a'), cmds_9s1
+        wifi_once_9s1 = (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()
+        assert len(wifi_once_9s1) == 10 and wifi_once_9s1[2] == '1' and wifi_once_9s1[3] == 'Audi_MMI_TEST'
+        st_9s1 = run_sh(sh_bin, status_sh, [], droot, dmock_acs, extra_env={'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix()})
+        ap_lines_9s1 = [ln for ln in st_9s1.stdout.splitlines() if ln.startswith('Wi-Fi AP ')]
+        assert len(ap_lines_9s1) == 2, st_9s1.stdout
+        assert all(len(ln) <= 64 and ln.isascii() for ln in ap_lines_9s1), ap_lines_9s1
+        assert 'ok (mode=0,1 ch=1)' in ap_lines_9s1[0] and 'GEM' in ap_lines_9s1[1]
+        exp_9s1 = run_sh(sh_bin, droot / 'mnt/app/mhi2_wcp/gem/export_logs.sh', [], droot, dmock_acs, extra_env={'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix()})
+        assert 'export-01' in exp_9s1.stdout
+        diag_9s1 = (droot / 'fs/sda0/MHI2_WCP_LOGS/export-01/diag.txt').read_text(encoding='utf-8')
+        assert 'Channel = 1' in diag_9s1, diag_9s1
+        assert 'wifi_ap_acs=ok mode=0,1 ch=1' in diag_9s1, diag_9s1
+        assert 'pf.conf' in diag_9s1 and 'pf.ecm0.conf' in diag_9s1, diag_9s1
+        # Single-boot fuse: even if live SSID mismatches again, wifi_ap_acs.tried prevents a second heal
+        reset_acs_case('0', 'MarvellDefault16', 'None', '6', clear_fuse=False)
+        run_sh(sh_bin, daemon_sh, [], droot, dmock_acs, extra_env=acs_env_base)
+        cmds_9s1_fuse = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'bss_stop' not in cmds_9s1_fuse and 'sys_config ' not in cmds_9s1_fuse, cmds_9s1_fuse
+
+        # 9s-2: 0,1 prints ERR: (with rc=0) -> falls back to Channel=6 and succeeds
+        reset_acs_case('0', 'MarvellDefault16', 'None', '6', clear_fuse=True)
+        run_sh(sh_bin, daemon_sh, [], droot, dmock_acs, extra_env={**acs_env_base, 'WCP_TEST_ACS_FAIL_MODE': '0,1'})
+        assert not (dram / 'uaputl_acs.cfg.tmp').exists()
+        assert (dram / 'wifi_ap_acs.state').read_text(encoding='utf-8').strip() == 'ok mode=fallback6 ch=6'
+        assert 'wifi_ap_acs_heal=ok mode=fallback6 ch=6' in (dram / 'daemon.log').read_text(encoding='utf-8')
+        cmds_9s2 = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'sys_config_seen ch=0,1' in cmds_9s2 and 'sys_config_seen ch=6' in cmds_9s2 and 'bss_start' in cmds_9s2
+        wifi_once_9s2 = (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()
+        assert len(wifi_once_9s2) == 10 and wifi_once_9s2[2] == '6' and wifi_once_9s2[3] == 'Audi_MMI_TEST'
+
+        # 9s-3: Both 0,1 and 6 fail -> bss_start STILL called, fail recorded, status.sh shows 2-line WARN (<=64 chars)
+        reset_acs_case('0', 'MarvellDefault16', 'None', '6', clear_fuse=True)
+        run_sh(sh_bin, daemon_sh, [], droot, dmock_acs, extra_env={**acs_env_base, 'WCP_TEST_ACS_FAIL_MODE': 'all'})
+        assert not (dram / 'uaputl_acs.cfg.tmp').exists()
+        cmds_9s3 = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+        assert 'bss_stop' in cmds_9s3 and 'bss_start' in cmds_9s3, cmds_9s3
+        assert (acs_state_dir / 'bss').read_text(encoding='utf-8').strip() == 'Started'
+        assert (dram / 'wifi_ap_acs.state').read_text(encoding='utf-8').strip() == 'fail mode=none ch=6'
+        assert 'wifi_ap_acs_heal=fail mode=none ch=6' in (dram / 'daemon.log').read_text(encoding='utf-8')
+        st_9s3 = run_sh(sh_bin, status_sh, [], droot, dmock_acs, extra_env={'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix()})
+        ap_lines_9s3 = [ln for ln in st_9s3.stdout.splitlines() if ln.startswith('Wi-Fi AP ')]
+        assert len(ap_lines_9s3) == 2, st_9s3.stdout
+        assert all(len(ln) <= 64 and ln.isascii() for ln in ap_lines_9s3), ap_lines_9s3
+        assert 'WARN' in ap_lines_9s3[0] and 'GEM' in ap_lines_9s3[1]
+
+        # 9s-4: Zero-trigger matrix (fixed Channel=11, CLU6/7 Channel=0,3, and bare Channel=0 with matching live SSID+PSK)
+        for cfg_ch, l_ssid, l_psk, l_ch in (
+            ('11', 'MarvellDefault16', 'None', '11'),
+            ('0,3', 'MarvellDefault16', 'None', '6'),
+            ('0', 'Audi_MMI_TEST', pmk_64, '6'),
+        ):
+            reset_acs_case(cfg_ch, l_ssid, l_psk, l_ch, clear_fuse=True)
+            run_sh(sh_bin, daemon_sh, [], droot, dmock_acs, extra_env=acs_env_base)
+            cmds_zt = (droot / '.dmock_cmds.log').read_text(encoding='utf-8')
+            assert 'bss_stop' not in cmds_zt and 'sys_config ' not in cmds_zt, f'Unexpected heal for ch={cfg_ch}: {cmds_zt}'
+            assert 'wifi_ap_acs_heal' not in (dram / 'daemon.log').read_text(encoding='utf-8')
+            assert not (dram / 'wifi_ap_acs.tried').exists() and not (dram / 'wifi_ap_acs.state').exists()
+            st_zt = run_sh(sh_bin, status_sh, [], droot, dmock_acs, extra_env={'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix()})
+            assert 'Wi-Fi AP ' not in st_zt.stdout
+
+        # 9s-5: wcp_rearm.req hot channel refresh updates wifi.once line 3 without restarting daemon
+        reset_acs_case('6', 'Audi_MMI_TEST', pmk_64, '6', clear_fuse=True)
+        (dram / 'wcp_rearm.req').unlink(missing_ok=True)
+        proc_9s5 = subprocess.Popen(
+            [sh_bin, daemon_sh.as_posix()],
+            env={
+                **os.environ,
+                'WCP_ROOT': droot.as_posix(),
+                'WCP_TEST_PATH': to_msys_path(dmock_acs),
+                'WCP_SKIP_BOOT_STAGGER': '1',
+                'WCP_TEST_ACS_STATE_DIR': acs_state_dir.as_posix(),
+                'WCP_TEST_MOCK_WCFG_OK': '1',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        dl_9s5 = time.time() + 10.0
+        while time.time() < dl_9s5 and not (dram / 'wifi.once').exists():
+            time.sleep(0.1)
+        assert (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()[2] == '6'
+        (acs_state_dir / 'ch').write_text('1\n', encoding='utf-8')
+        (dram / 'wcp_rearm.req').write_text('', encoding='utf-8')
+        dl_9s5_rearm = time.time() + 10.0
+        while time.time() < dl_9s5_rearm and (dram / 'wcp_rearm.req').exists():
+            time.sleep(0.1)
+        assert not (dram / 'wcp_rearm.req').exists(), 'wcp_rearm.req was not consumed'
+        assert (dram / 'wifi.once').read_text(encoding='utf-8').splitlines()[2] == '1'
+        (dram / 'daemon.stop').write_text('', encoding='utf-8')
+        proc_9s5.wait(timeout=10)
+        assert proc_9s5.returncode == 0
+        print('PASS: CLU8P Channel=0 self-heal, single-boot fuse, zero-trigger matrix & wcp_rearm channel refresh verified.', flush=True)
 
     print(f'PASS: [{profile}] Native Wireless CarPlay installation, recovery, runtime and GEM scenarios.')
 

@@ -300,20 +300,20 @@ int main(int argc, char **argv)
         (void)wcp_wcfg_parse_uaputl_cfg(cfg_buf, cfg_len, &uap_cfg);
     wcp_wcfg_zero_mem(cfg_buf, sizeof(cfg_buf));
 
+    const char *env_ssid = getenv("WCP_LIVE_SSID");
+    int live_ssid_match = wcp_wcfg_match_live_ssid(&uap_cfg, env_ssid);
+
     char live_ssid[64];
     size_t live_ssid_len = 0u;
     wcp_wcfg_zero_mem(live_ssid, sizeof(live_ssid));
     if (uap_cfg.has_ssid) {
         memcpy(live_ssid, uap_cfg.ssid, uap_cfg.ssid_len + 1u);
         live_ssid_len = uap_cfg.ssid_len;
-    } else {
-        const char *env_ssid = getenv("WCP_LIVE_SSID");
-        if (env_ssid != NULL) {
-            size_t elen = strlen(env_ssid);
-            if (elen > 0u && elen <= WCP_WCFG_SSID_MAX) {
-                memcpy(live_ssid, env_ssid, elen + 1u);
-                live_ssid_len = elen;
-            }
+    } else if (env_ssid != NULL) {
+        size_t elen = strlen(env_ssid);
+        if (elen > 0u && elen <= WCP_WCFG_SSID_MAX) {
+            memcpy(live_ssid, env_ssid, elen + 1u);
+            live_ssid_len = elen;
         }
     }
 
@@ -408,8 +408,8 @@ int main(int argc, char **argv)
 
     char diag_line[256];
     snprintf(diag_line, sizeof(diag_line),
-             "status=%s wlan_active=%d ap_active=%d ch=%d ssid_match=%d psk_len=%u pmk_src=%s pmk_match=%d row_src=%s",
-             status_str, wlan_active, ap_active, ch, ssid_match,
+             "status=%s wlan_active=%d ap_active=%d ch=%d ssid_match=%d live_ssid_match=%d psk_len=%u pmk_src=%s pmk_match=%d row_src=%s",
+             status_str, wlan_active, ap_active, ch, ssid_match, live_ssid_match,
              (unsigned)ap.pass_len, pmk_src, pmk_match, row_src);
 
     if (diag_file != NULL)

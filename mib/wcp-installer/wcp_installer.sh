@@ -15,7 +15,7 @@ STOCK_SHA_smartphone_integrator=53d46e8e033e6526f2081f7110fc0ae76bc11752
 STOCK_SHA_connectionmanager=34ba56a1f48400f2bb5a9421d16c19422d6a1df3
 TARGET_SHA_btstack=f074a1e251dcdd73f83314d88fc077fef5591a76
 TARGET_SHA_smartphone_integrator=ed5f832710f3578961a58a501c45ac4595a2baed
-TARGET_SHA_connectionmanager=dfb98db910e4e78152032bf5f07fecdf37b8dcfb
+TARGET_SHA_connectionmanager=556486082fc4769502ed5752c15354019e742e1d
 # Replaced by stage_wcp_installer.py after validating all approved inputs.
 EXPECTED_MANIFEST_SHA1=UNSTAGED
 
@@ -551,8 +551,9 @@ do_status() {
 
 do_check() {
     log_msg '=== MHI2 Wireless CarPlay - CHECK ==='
-    log_msg 'Free & Open Source (GPLv3)'
-    log_msg 'Official download is free.'
+    log_msg 'Free & Open Source (GNU GPLv3)'
+    log_msg 'If you paid for this software, you were scammed.'
+    log_msg 'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
     check_firmware_lock || return 1
     state_label=$(detect_install_state) || return 1
     log_msg "Install state : $state_label"
@@ -1100,6 +1101,18 @@ do_restore() {
             done
         fi
     fi
+    for pf_name in pf.conf pf.ecm0.conf pf.mlan0.conf pf.ppp0.conf; do
+        pf_tmp_p="${WCP_ROOT}/tmp/$pf_name"
+        pf_etc_p="${WCP_ROOT}/etc/$pf_name"
+        if [ -e "$pf_tmp_p" ] && [ -r "$pf_etc_p" ]; then
+            pf_rest_stage="$pf_tmp_p.restore.$$"
+            if cp "$pf_etc_p" "$pf_rest_stage" 2>/dev/null && chmod 644 "$pf_rest_stage" 2>/dev/null && mv -f "$pf_rest_stage" "$pf_tmp_p" 2>/dev/null; then
+                :
+            else
+                rm -f "$pf_rest_stage" 2>/dev/null || :
+            fi
+        fi
+    done
     pfctl_bin="${WCP_ROOT}/mnt/app/armle/sbin/pfctl"
     [ -x "$pfctl_bin" ] || pfctl_bin=$(command -v pfctl 2>/dev/null || echo '')
     if [ -x "$pfctl_bin" ] && [ -r "${WCP_ROOT}/etc/pf.conf" ]; then

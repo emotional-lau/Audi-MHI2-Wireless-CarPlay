@@ -23,7 +23,7 @@ SENTINEL_REGS = (
 
 
 def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes, *, profile: str = 'p0916'):
-    """Ensure candidate keeps exact ELF layout and only edits the 2 proven 4-byte instructions."""
+    """Ensure candidate keeps exact ELF layout and only edits the 2 instructions + 4 PF path strings (19 bytes)."""
     cm = resolve_profile(profile).cm
     if len(stock_bytes) != cm.size or len(candidate_bytes) != cm.size:
         raise AssertionError('connectionmanager size mismatch')
@@ -33,9 +33,16 @@ def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes, *, profile: s
         raise AssertionError('connectionmanager ELF entry point changed')
     changed = [i for i, (a, b) in enumerate(zip(stock_bytes, candidate_bytes)) if a != b]
     expected = list(cm.expected_changed_offsets)
+    assert len(changed) == 19, f'expected 19 changed bytes, got {len(changed)}'
     assert changed == expected, f'unexpected changed offsets: {[hex(x) for x in changed]}'
     for addr, (_orig, patched) in cm.patches.items():
         assert struct.unpack_from('<I', candidate_bytes, addr - 0x100000)[0] == patched
+    assert stock_bytes.count(b'/etc/pf.') == 4
+    assert candidate_bytes.count(b'/etc/pf.') == 0
+    assert candidate_bytes.count(b'-f/tmp/pf.') == 4
+    for off, orig_bytes, new_bytes in cm.pf_path_patches:
+        assert stock_bytes[off - 2:off + len(orig_bytes)] == b'-f' + orig_bytes
+        assert candidate_bytes[off - 2:off + len(new_bytes)] == b'-f' + new_bytes
 
 
 def setup_cm_emu(cm_bytes: bytes):

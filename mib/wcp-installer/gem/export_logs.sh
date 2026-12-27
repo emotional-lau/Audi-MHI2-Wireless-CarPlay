@@ -55,9 +55,17 @@ if [ -n "$out_dir" ] && [ -d "$out_dir" ]; then
         echo '[Wi-Fi & PF]'
         if [ -x "$uap_bin" ]; then
             "$uap_bin" -i uap0 sys_cfg_bss_status 2>&1 || :
+            "$uap_bin" -i uap0 sys_cfg_channel 2>&1 || :
             "$uap_bin" -i uap0 sys_cfg_custom_ie 2>&1 | awk '/Querying|^Index|^Management Subtype Mask|^IE Buffer:/ {print}' || :
             "$uap_bin" -i uap0 sta_list 2>&1 | awk '/Number of STA/ {print}' || :
         fi
+        if [ -r "$ram/wifi_ap_acs.state" ] && [ -s "$ram/wifi_ap_acs.state" ]; then
+            acs_st=$(awk 'NR == 1 { sub(/\r$/, ""); print; exit }' "$ram/wifi_ap_acs.state" 2>/dev/null)
+            echo "wifi_ap_acs=${acs_st:-unknown}"
+        else
+            echo 'wifi_ap_acs=none'
+        fi
+        ls -la "${WCP_ROOT}/tmp"/pf.conf "${WCP_ROOT}/tmp"/pf.*.conf 2>&1 || :
         if [ -x "$pf_bin" ]; then
             "$pf_bin" -sr 2>&1 || :
         fi
@@ -233,7 +241,8 @@ if [ -n "$grab_trig" ]; then
               "$sd_dir/P0916_WCP_GRAB_CORES.TXT" "$sd_dir/p0916_wcp_grab_cores.txt" 2>/dev/null || :
     }
     sync >/dev/null 2>&1 || :
-    echo "Result : Core grab -> ${grab_dir:-unavailable} (copied=$grab_copied, trigger removed)"
+    echo "Result : Core grab -> ${grab_dir:-unavailable}"
+    echo "Core grab: copied=$grab_copied (trigger removed)"
 fi
 echo '----------------------------------------'
 echo '[DONE] Export complete. Safe to press BACK and remove SD.'

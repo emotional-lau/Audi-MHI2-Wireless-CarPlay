@@ -1,5 +1,5 @@
 ================================================================================
-Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test1
+Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test2
 ================================================================================
 
 [简体中文说明在前 | English Instructions Follow Below]
@@ -21,7 +21,7 @@ Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test1
    - 安装前请务必通过 M.I.B. 对车机进行完整原厂备份！
 
 3. 严格固件锁与测试范围：
-   - 本包为定向实车测试包（au57x-k1006_2-test1），严格锁定国行奥迪经典 Harman MHI2
+   - 本包为定向实车测试包（au57x-k1006_2-test2），严格锁定国行奥迪经典 Harman MHI2
      （A6/A7 C7.5 等 MLB 平台，HW 50 与 HW 70 原厂核心程序逐字节一致）：
      * CachedTrain.txt 放行列表：
          MHI2_CN_AU57x_K1006_2
@@ -32,6 +32,29 @@ Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test1
        - connectionmanager     : 429342c7c5d96887ed6b648fe2a6ee2c9bead81d
    - 不适用于 P0916、P1003、K0730、K3663、P5089、K3346 或其他任何固件；
      不适用于 MHI2Q_*、MHIG_*、MST2_*、MH2P_*。
+
+--------------------------------------------------------------------------------
+test2 更新亮点（相比 test1）
+--------------------------------------------------------------------------------
+1. SIM 卡 / 4G 外网（ecm0 / mlan0 / ppp0）防火墙共存根治：
+   - 将 connectionmanager 的 PF 防火墙配置路径重定向至 /tmp/pf.*.conf，并在启动前
+     自动预生成 4 份含无线 CarPlay（5000 / 5353 / 媒体端口）放行规则的防火墙配置，
+     彻底解决插卡 / 4G 上线约 45 秒后覆盖无线防火墙导致断流或无法建连的问题，同时
+     完整保留车机 SIM 卡在线功能。
+2. 原厂自动信道（Channel=0）自愈与实时信道刷新：
+   - 开机检测到原厂 uaputl.cfg 裸写 Channel=0 且实时热点未正确加载时，自动以单次
+     开机熔断执行 20 MHz ACS（Channel=0,1，失败回退信道 6）自愈并记录状态；后台
+     守护进程实时刷新当前热点信道。
+   - 为避免在 MMI 中手动开关热点后复发原厂自动信道缺陷，仍建议在 GEM 中将车机热点
+     设为固定信道（1 / 6 / 11）并冷重启 MMI。
+3. GEM 绿菜单防骗声明与诊断增强：
+   - GEM 控制页（=>MHI2_WCP<=）与状态页加入免费开源（GNU GPLv3）防骗提示；优化
+     Export Logs 控制台行宽，并在 diag.txt 新增当前信道、自愈状态与 /tmp/pf.*.conf
+     只读诊断（零隐私泄露）。
+4. 支持从 test1 原地升级：
+   - 已安装 au57x-k1006_2-test1 的车辆可直接用本包覆盖 SD 卡 mod/custom.sh 与
+     mod/mhi2_wcp/，先运行 CHECK 确认通过，再将 ACTION.txt 改为 INSTALL 原地升级
+     （自动保留既有配对数据与原厂备份）。
 
 --------------------------------------------------------------------------------
 一、前置条件与车型说明
@@ -126,7 +149,7 @@ English Guide
    - Provided "AS IS" without warranty. Modifying or patching a head unit carries
      inherent risk. You assume all risk. Always create a full M.I.B. backup first.
 
-3. STRICT FIRMWARE LOCK (au57x-k1006_2-test1):
+3. STRICT FIRMWARE LOCK (au57x-k1006_2-test2):
    - Strictly locked to CN Audi classic Harman MHI2 (A6/A7 C7.5, HW 50 & HW 70):
      * CachedTrain.txt allowlist: MHI2_CN_AU57x_K1006_2 (MU1005)
      * OEM ELF SHA-1 locks:
@@ -136,7 +159,24 @@ English Guide
    - NOT for P0916, P1003, K0730, K3663, P5089, K3346, MHI2Q_*, MHIG_*, MST2_*,
      or MH2P_*.
 
-4. PREREQUISITES & TEST FLOW (CHECK -> INSTALL -> LOGS -> RESTORE):
+4. WHAT'S NEW IN test2 (vs test1):
+   - SIM / 4G (ecm0 / mlan0 / ppp0) PF coexistence fix: redirects
+     connectionmanager PF config paths to /tmp/pf.*.conf and pre-generates 4
+     wireless-enabled PF configs at startup, preserving SIM data while stopping
+     the ~45 s pf.ecm0.conf reload from blocking uap0 CarPlay ports 5000/5353.
+   - Factory bare Channel=0 AP self-heal & live channel refresh: single-shot
+     boot self-heal to 20 MHz ACS (Channel=0,1; fallback Channel=6) when bare
+     Channel=0 leaves uap0 unconfigured, plus live wifi_channel refresh.
+     Setting a fixed channel (1 / 6 / 11) in GEM and rebooting MMI is still
+     recommended to prevent relapse if the hotspot is toggled manually.
+   - GEM & diagnostics: adds GNU GPLv3 anti-scam notice in =>MHI2_WCP<= and
+     status output, wraps Core grab console output, and adds 3 zero-PII lines
+     to diag.txt (sys_cfg_channel, wifi_ap_acs, /tmp/pf.*.conf).
+   - In-place upgrade from test1: overwrite mod/custom.sh and mod/mhi2_wcp/ on
+     the SD card, verify CHECK, then set ACTION.txt=INSTALL (preserves existing
+     pairing data and stock backups).
+
+5. PREREQUISITES & TEST FLOW (CHECK -> INSTALL -> LOGS -> RESTORE):
    - Prerequisites: factory Wi-Fi AP (uap0), OEM wired CarPlay activated, M.I.B.
      full backup completed, iPhone paired via Classic Bluetooth, external wireless
      dongles unplugged. C7.5 flip screen does not include Virtual Cockpit cluster

@@ -56,7 +56,7 @@ PROFILES = (
     Profile('smartphone_integrator', 'smartphone_integrator.patched',
             '53d46e8e033e6526f2081f7110fc0ae76bc11752', 'ed5f832710f3578961a58a501c45ac4595a2baed'),
     Profile('connectionmanager', 'connectionmanager.patched',
-            '34ba56a1f48400f2bb5a9421d16c19422d6a1df3', 'dfb98db910e4e78152032bf5f07fecdf37b8dcfb'),
+            '34ba56a1f48400f2bb5a9421d16c19422d6a1df3', '556486082fc4769502ed5752c15354019e742e1d'),
 )
 
 PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
@@ -67,7 +67,7 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
         Profile('smartphone_integrator', 'smartphone_integrator.patched',
                 'c4ac9fcf5d04bae5ef5251035150ee7a565f70c1', '64a0cd068ad632b49408c554e804a29b987e32b4'),
         Profile('connectionmanager', 'connectionmanager.patched',
-                'f981f14a4f6da84616c74cacc0bd7c8a759ad89a', '5be7fef492e6696138403221459b37188ee99b74'),
+                'f981f14a4f6da84616c74cacc0bd7c8a759ad89a', '52a619a653e7dea9922d08eddeb40c3eda424743'),
     ),
     'au57x_k3663': (
         Profile('btstack', 'btstack.patched',
@@ -75,7 +75,7 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
         Profile('smartphone_integrator', 'smartphone_integrator.patched',
                 '4890d013644b3049e16ae2ebcb4e279f6271acf9', '38863653cc9cbae6562bd520c8db3a764915e1fb'),
         Profile('connectionmanager', 'connectionmanager.patched',
-                '351344c9cc13d7afe83661078df0eb3428131a62', '401787cc3e944cfc122c78c573de5447a3c845b4'),
+                '351344c9cc13d7afe83661078df0eb3428131a62', 'cd5d45be80c6bed38347ba43d32a7f20a13f3b01'),
     ),
     'aug22_mu1438': (
         Profile('btstack', 'btstack.patched',
@@ -83,7 +83,7 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
         Profile('smartphone_integrator', 'smartphone_integrator.patched',
                 'f83670221327adcb1a2df6b54bb237fa0864691b', '8cc264f06d55f27223ad1b2862710f9f4f080a46'),
         Profile('connectionmanager', 'connectionmanager.patched',
-                '938774fa1884a505026fa741698a424f8e4204ef', '4b475ca0702eb0e88a7202be31b35ff7d7ca0b63'),
+                '938774fa1884a505026fa741698a424f8e4204ef', '0b32f13c7abdb676c4d83ddeae065b3514ccc6af'),
     ),
     'au57x_k1006_2': (
         Profile('btstack', 'btstack.patched',
@@ -91,7 +91,7 @@ PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
         Profile('smartphone_integrator', 'smartphone_integrator.patched',
                 'ff1a3089168b65cc0e631a77eafe68c4f529fbba', '22b69b7b5636b7aaeb5606ed55042526c8cd3acd'),
         Profile('connectionmanager', 'connectionmanager.patched',
-                '429342c7c5d96887ed6b648fe2a6ee2c9bead81d', '6ccfdb569dfe01c30913610b2524d6f6c7e37829'),
+                '429342c7c5d96887ed6b648fe2a6ee2c9bead81d', 'bbf847c9a4841fb94481fdfa9ca5e6c5bd8b282e'),
     ),
 }
 

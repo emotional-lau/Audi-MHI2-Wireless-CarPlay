@@ -52,6 +52,8 @@ int wcp_wcfg_parse_persistence_blob(const uint8_t *blob, size_t blob_len,
                                     struct wcp_sqlite_wlan_ap *out);
 int wcp_wcfg_parse_uaputl_cfg(const char *text, size_t text_len,
                               struct wcp_uaputl_cfg *out);
+int wcp_wcfg_match_live_ssid(const struct wcp_uaputl_cfg *uap_cfg,
+                             const char *env_ssid);
 
 int wcp_wcfg_valid_passphrase(const char *pass, size_t len);
 int wcp_wcfg_verify_psk(const struct wcp_sqlite_wlan_ap *ap,

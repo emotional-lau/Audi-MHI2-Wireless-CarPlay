@@ -45,3 +45,28 @@ keyValue
 script
     value   sys 1 0x0100 "/mnt/app/mhi2_wcp/gem/clear_pair.sh"
     label   "Clear Wireless Pairing Data"
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "___________________________________________________________________________"
+    poll    0
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "MHI2 Wireless CarPlay (Free & Open Source, GNU GPLv3)"
+    poll    0
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "If you paid for this software, you were scammed."
+    poll    0
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "Author: emotional-lau"
+    poll    0
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay"
+    poll    0

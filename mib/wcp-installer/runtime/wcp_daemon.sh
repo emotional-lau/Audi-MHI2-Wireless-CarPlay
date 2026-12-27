@@ -118,6 +118,136 @@ snapshot_logs_to_sd() {
     return 0
 }
 
+build_pf_wireless_conf() {
+    [ -r "$1" ] || return 1
+    awk '
+        {
+            if (/^[ \t]*(altq|queue)[ \t]/) {
+                dropped_altq++
+                next
+            }
+            if (!inserted_dns && $0 == "pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)") {
+                print "block drop in quick on $wlan_if inet proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain"
+                print "block drop in quick on $wlan_if inet6 proto {udp,tcp} from any to ($wlan_if) port domain"
+                inserted_dns = 1
+                next
+            }
+            if (!inserted_wlan && $0 == "block in quick on $wlan_if from any to ($wlan_if)") {
+                print "pass in quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353"
+                print "pass in quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353"
+                print "pass in quick on $wlan_if inet6 proto ipv6-icmp all keep state allow-opts"
+                print "pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5000:5001, 5010, 6000:6001, 6030:6032, 6100, 6200, 7000:7001, 7100 } keep state allow-opts"
+                print "pass in quick on $wlan_if proto tcp from any port 5001 to ($wlan_if) keep state allow-opts"
+                print "pass in quick on $wlan_if proto udp from any to ($wlan_if) port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts"
+                inserted_wlan = 1
+            }
+            if (!inserted_nosim && $0 == "anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>") {
+                print "block drop out quick on $ppp_if from ($ppp_if) to <dns_server>"
+                print "block drop out quick on $ecm_if from ($ecm_if) to <dns_server>"
+                print "block drop in quick on $wlan_if from ($wlan_if:network) to any"
+                inserted_nosim = 1
+            }
+            if (!inserted_mmi && $0 == "anchor mmi_data out on $ppp_if from ($ppp_if) to any") {
+                print "block drop out quick on $ppp_if from ($ppp_if) to any"
+                print "block drop out quick on $ecm_if from ($ecm_if) to any"
+                inserted_mmi = 1
+            }
+            sub(/[ \t]+queue\([^)]*\)/, "")
+            sub(/[ \t]+queue[ \t]+[A-Za-z0-9_]+/, "")
+            print $0
+        }
+        END {
+            if (!inserted_dns || !inserted_wlan || !inserted_nosim || !inserted_mmi || !dropped_altq) exit 1
+        }' "$1" > "$2"
+}
+
+build_pf_ext_wireless_conf() {
+    [ -r "$1" ] || return 1
+    awk '
+        {
+            if (/^[ \t]*(altq|queue)[ \t]/) {
+                dropped_altq++
+                next
+            }
+            if (!inserted_wlan && $0 == "block in quick on $wlan_if from any to ($wlan_if)") {
+                print "pass in quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353"
+                print "pass in quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353"
+                print "pass in quick on $wlan_if inet6 proto ipv6-icmp all keep state allow-opts"
+                print "pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5000:5001, 5010, 6000:6001, 6030:6032, 6100, 6200, 7000:7001, 7100 } keep state allow-opts"
+                print "pass in quick on $wlan_if proto tcp from any port 5001 to ($wlan_if) keep state allow-opts"
+                print "pass in quick on $wlan_if proto udp from any to ($wlan_if) port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts"
+                inserted_wlan = 1
+            }
+            sub(/[ \t]+queue\([^)]*\)/, "")
+            sub(/[ \t]+queue[ \t]+[A-Za-z0-9_]+/, "")
+            print $0
+        }
+        END {
+            if (!inserted_wlan || !dropped_altq) exit 1
+        }' "$1" > "$2"
+}
+
+ensure_pf_tmp_all() {
+    pf_tmp_status=fail
+    pf_conf_wireless=no
+    pf_tmp_dir="${WCP_ROOT}/tmp"
+    mkdir -p "$pf_tmp_dir" 2>/dev/null || return 1
+    pf_total=0
+    pf_gen_ok=0
+    pf_gen_fb=0
+    pf_gen_fail=0
+    for pf_name in pf.conf pf.ecm0.conf pf.mlan0.conf pf.ppp0.conf; do
+        pf_src="${WCP_ROOT}/etc/$pf_name"
+        [ -r "$pf_src" ] || continue
+        pf_total=$((pf_total + 1))
+        pf_dst="$pf_tmp_dir/$pf_name"
+        pf_stage="$pf_tmp_dir/$pf_name.tmp.$$"
+        rm -f "$pf_stage" 2>/dev/null || :
+        pf_built=no
+        if [ "$pf_name" = pf.conf ]; then
+            if build_pf_wireless_conf "$pf_src" "$pf_stage"; then
+                pf_built=yes
+            fi
+        else
+            if build_pf_ext_wireless_conf "$pf_src" "$pf_stage"; then
+                pf_built=yes
+            fi
+        fi
+        if [ "$pf_built" = yes ] && [ -x "$pfctl_bin" ] && "$pfctl_bin" -nf "$pf_stage" >/dev/null 2>&1 && \
+           chmod 644 "$pf_stage" 2>/dev/null && mv -f "$pf_stage" "$pf_dst" 2>/dev/null; then
+            pf_gen_ok=$((pf_gen_ok + 1))
+            if [ "$pf_name" = pf.conf ]; then
+                pf_conf_wireless=yes
+            fi
+        else
+            rm -f "$pf_stage" 2>/dev/null || :
+            if cp "$pf_src" "$pf_stage" 2>/dev/null && chmod 644 "$pf_stage" 2>/dev/null && mv -f "$pf_stage" "$pf_dst" 2>/dev/null; then
+                pf_gen_fb=$((pf_gen_fb + 1))
+            else
+                rm -f "$pf_stage" 2>/dev/null || :
+                pf_gen_fail=$((pf_gen_fail + 1))
+            fi
+        fi
+    done
+    if [ "$pf_total" -eq 4 ] && [ "$pf_gen_ok" -eq 4 ]; then
+        pf_tmp_status='ok(4/4)'
+    elif [ "$pf_gen_ok" -gt 0 ]; then
+        pf_tmp_status="partial(${pf_gen_ok}/${pf_total})"
+    elif [ "$pf_gen_fb" -gt 0 ]; then
+        pf_tmp_status="fallback(${pf_gen_fb}/${pf_total})"
+    else
+        pf_tmp_status="fail(0/${pf_total})"
+    fi
+    [ -r "${WCP_ROOT}/tmp/pf.conf" ]
+}
+
+if [ "${1:-}" = gen_pf_all ]; then
+    ensure_pf_tmp_all
+    pf_rc=$?
+    echo "$pf_tmp_status"
+    exit "$pf_rc"
+fi
+
 if [ "${1:-}" = snapshot_once ]; then
     snap_sd=${2:-}
     snap_prefix=${3:-snap}
@@ -434,58 +564,16 @@ probe_wlan_active() {
         }'
 }
 
-build_pf_wireless_conf() {
-    pf_src="${WCP_ROOT}/etc/pf.conf"
-    [ -r "$pf_src" ] || return 1
-    awk '
-        {
-            if (/^[ \t]*(altq|queue)[ \t]/) {
-                dropped_altq++
-                next
-            }
-            if (!inserted_dns && $0 == "pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)") {
-                print "block drop in quick on $wlan_if inet proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain"
-                print "block drop in quick on $wlan_if inet6 proto {udp,tcp} from any to ($wlan_if) port domain"
-                inserted_dns = 1
-                next
-            }
-            if (!inserted_wlan && $0 == "block in quick on $wlan_if from any to ($wlan_if)") {
-                print "pass in quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353"
-                print "pass in quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353"
-                print "pass in quick on $wlan_if inet6 proto ipv6-icmp all keep state allow-opts"
-                print "pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5000:5001, 5010, 6000:6001, 6030:6032, 6100, 6200, 7000:7001, 7100 } keep state allow-opts"
-                print "pass in quick on $wlan_if proto tcp from any port 5001 to ($wlan_if) keep state allow-opts"
-                print "pass in quick on $wlan_if proto udp from any to ($wlan_if) port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts"
-                inserted_wlan = 1
-            }
-            if (!inserted_nosim && $0 == "anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>") {
-                print "block drop out quick on $ppp_if from ($ppp_if) to <dns_server>"
-                print "block drop out quick on $ecm_if from ($ecm_if) to <dns_server>"
-                print "block drop in quick on $wlan_if from ($wlan_if:network) to any"
-                inserted_nosim = 1
-            }
-            if (!inserted_mmi && $0 == "anchor mmi_data out on $ppp_if from ($ppp_if) to any") {
-                print "block drop out quick on $ppp_if from ($ppp_if) to any"
-                print "block drop out quick on $ecm_if from ($ecm_if) to any"
-                inserted_mmi = 1
-            }
-            sub(/[ \t]+queue\([^)]*\)/, "")
-            sub(/[ \t]+queue[ \t]+[A-Za-z0-9_]+/, "")
-            print $0
-        }
-        END {
-            if (!inserted_dns || !inserted_wlan || !inserted_nosim || !inserted_mmi || !dropped_altq) exit 1
-        }' "$pf_src" > "$1"
-}
-
 wifi_channel=
 uap_mac_hex=
 uap_mac_colon=
 wifi_ie_slot=
+pf_checked_by_us=no
 pf_loaded_by_us=no
 ie_loaded_by_us=no
 ie_no_slot_logged=no
 wlan_silent_logged=no
+wifi_ap_acs_tried=no
 
 emit_wifi_psk_sqlite() {
     wifi_cfg_bin="$app_base/bin/wcp_wifi_cfg"
@@ -516,12 +604,30 @@ emit_wifi_psk_file() {
         END { if (!found) exit 1 }' "$passfile"
 }
 
-write_wifi_once() {
+read_uap_channel() {
     [ -x "$uaputl_bin" ] || return 1
-    [ -n "$wifi_channel" ] && [ -n "$uap_mac_colon" ] && [ -n "$wcp_pi" ] || return 1
-    rm -f "$ram/wifi_psk.src" "$ram/wifi_cfg.diag" "$ram/wifi.once.tmp" 2>/dev/null || :
+    "$uaputl_bin" -i uap0 sys_cfg_channel 2>&1 | awk '
+        {
+            sub(/\r$/, "")
+            if ($0 ~ /^[ \t]*Channel[ \t]*=/) {
+                sub(/^[^=]*=[ \t]*/, "")
+                sub(/[ \t]+$/, "")
+                if ($0 ~ /^[0-9]+$/) {
+                    ch = $0 + 0
+                    if (ch >= 1 && ch <= 165) {
+                        print ch
+                        found = 1
+                        exit
+                    }
+                }
+            }
+        }
+        END { if (!found) exit 1 }' 2>/dev/null
+}
 
-    live_ssid=$("$uaputl_bin" -i uap0 sys_cfg_ssid 2>&1 | awk '
+read_uap_ssid() {
+    [ -x "$uaputl_bin" ] || return 1
+    "$uaputl_bin" -i uap0 sys_cfg_ssid 2>&1 | awk '
         {
             sub(/\r$/, "")
             if (substr($0, 1, 7) == "SSID = ") {
@@ -533,10 +639,12 @@ write_wifi_once() {
                 exit
             }
         }
-        END { if (!found) exit 1 }') || live_ssid=
-    [ -n "$live_ssid" ] || return 1
+        END { if (!found) exit 1 }' 2>/dev/null
+}
 
-    uap_psk_raw=$("$uaputl_bin" -i uap0 sys_cfg_wpa_passphrase 2>&1 | awk '
+read_uap_wpa_passphrase() {
+    [ -x "$uaputl_bin" ] || return 1
+    "$uaputl_bin" -i uap0 sys_cfg_wpa_passphrase 2>&1 | awk '
         {
             sub(/\r$/, "")
             if (substr($0, 1, 17) == "WPA passphrase = ") {
@@ -545,7 +653,42 @@ write_wifi_once() {
                 exit
             }
         }
-        END { if (!found) exit 1 }') || uap_psk_raw=
+        END { if (!found) exit 1 }' 2>/dev/null
+}
+
+rewrite_uaputl_channel() {
+    rw_src=$1
+    rw_dst=$2
+    rw_val=$3
+    (
+        umask 077
+        WCP_RW_CH="$rw_val" awk '
+            BEGIN { repl = ENVIRON["WCP_RW_CH"] }
+            {
+                sub(/\r$/, "")
+                if (!done && $0 ~ /^[ \t]*Channel=0[ \t]*$/) {
+                    sub(/Channel=0[ \t]*$/, "Channel=" repl)
+                    done = 1
+                }
+                print $0
+            }
+            END { exit done ? 0 : 1 }' "$rw_src" > "$rw_dst"
+    ) 2>/dev/null
+}
+
+write_wifi_once() {
+    [ -x "$uaputl_bin" ] || return 1
+    fresh_ch=$(read_uap_channel) || fresh_ch=
+    if [ -n "$fresh_ch" ]; then
+        wifi_channel=$fresh_ch
+    fi
+    [ -n "$wifi_channel" ] && [ -n "$uap_mac_colon" ] && [ -n "$wcp_pi" ] || return 1
+    rm -f "$ram/wifi_psk.src" "$ram/wifi_cfg.diag" "$ram/wifi.once.tmp" 2>/dev/null || :
+
+    live_ssid=$(read_uap_ssid) || live_ssid=
+    [ -n "$live_ssid" ] || return 1
+
+    uap_psk_raw=$(read_uap_wpa_passphrase) || uap_psk_raw=
 
     uap_pmk_hex=
     uap_plain_psk=
@@ -712,17 +855,137 @@ ensure_wifi_ie() {
     return 1
 }
 
-setup_wireless_ap() {
-    wifi_channel=$("$uaputl_bin" -i uap0 sys_cfg_channel 2>&1 | awk '
+heal_uap0_bare_channel_zero() {
+    [ "$wifi_ap_acs_tried" = yes ] && return 0
+    if [ -f "$ram/wifi_ap_acs.tried" ]; then
+        wifi_ap_acs_tried=yes
+        return 0
+    fi
+    [ -x "$uaputl_bin" ] || return 0
+    uap_cfg_file="${WCP_ROOT}/tmp/uaputl.cfg"
+    [ -r "$uap_cfg_file" ] || return 0
+
+    cfg_ssid=$(awk '
         {
             sub(/\r$/, "")
-            if ($0 ~ /^[ \t]*Channel[ \t]*=/) {
-                sub(/^[^=]*=[ \t]*/, "")
-                sub(/[ \t]+$/, "")
-                if ($0 ~ /^[0-9]+$/) { print $0; found = 1; exit }
+            sub(/^[ \t]+/, "")
+            sub(/[ \t]+$/, "")
+            if ($0 == "Channel=0") bare_ch0 = 1
+            if (substr($0, 1, 5) == "SSID=") {
+                v = substr($0, 6)
+                if (length(v) >= 2 && substr(v, 1, 1) == "\"" && substr(v, length(v), 1) == "\"") {
+                    v = substr(v, 2, length(v) - 2)
+                }
+                if (v != "") ssid = v
             }
         }
-        END { if (!found) exit 1 }' 2>/dev/null) || wifi_channel=
+        END {
+            if (bare_ch0 && ssid != "") {
+                print ssid
+                exit 0
+            }
+            exit 1
+        }' "$uap_cfg_file" 2>/dev/null) || return 0
+
+    heal_live_ssid=$(read_uap_ssid) || heal_live_ssid=
+    heal_live_psk=$(read_uap_wpa_passphrase) || heal_live_psk=
+    if [ "$heal_live_ssid" = "$cfg_ssid" ] && [ -n "$heal_live_psk" ] && [ "$heal_live_psk" != None ]; then
+        cfg_ssid=
+        heal_live_ssid=
+        heal_live_psk=
+        return 0
+    fi
+    heal_live_ssid=
+    heal_live_psk=
+
+    wifi_ap_acs_tried=yes
+    : > "$ram/wifi_ap_acs.tried" 2>/dev/null || :
+
+    heal_cfg_tmp="$ram/uaputl_acs.cfg.tmp"
+    heal_mode=none
+    heal_cfg_applied=no
+
+    "$uaputl_bin" -i uap0 bss_stop >/dev/null 2>&1 || :
+
+    rm -f "$heal_cfg_tmp" 2>/dev/null || :
+    if rewrite_uaputl_channel "$uap_cfg_file" "$heal_cfg_tmp" '0,1'; then
+        sys_cfg_out=$("$uaputl_bin" -i uap0 sys_config "$heal_cfg_tmp" 2>&1)
+        sys_cfg_rc=$?
+        rm -f "$heal_cfg_tmp" 2>/dev/null || :
+        if [ "$sys_cfg_rc" -eq 0 ] && echo "$sys_cfg_out" | awk 'index($0, "ERR:") > 0 { bad = 1; exit } END { exit bad ? 1 : 0 }'; then
+            heal_mode='0,1'
+            heal_cfg_applied=yes
+        fi
+        sys_cfg_out=
+    else
+        rm -f "$heal_cfg_tmp" 2>/dev/null || :
+    fi
+
+    if [ "$heal_cfg_applied" != yes ]; then
+        rm -f "$heal_cfg_tmp" 2>/dev/null || :
+        if rewrite_uaputl_channel "$uap_cfg_file" "$heal_cfg_tmp" '6'; then
+            sys_cfg_out=$("$uaputl_bin" -i uap0 sys_config "$heal_cfg_tmp" 2>&1)
+            sys_cfg_rc=$?
+            rm -f "$heal_cfg_tmp" 2>/dev/null || :
+            if [ "$sys_cfg_rc" -eq 0 ] && echo "$sys_cfg_out" | awk 'index($0, "ERR:") > 0 { bad = 1; exit } END { exit bad ? 1 : 0 }'; then
+                heal_mode=fallback6
+                heal_cfg_applied=yes
+            fi
+            sys_cfg_out=
+        else
+            rm -f "$heal_cfg_tmp" 2>/dev/null || :
+        fi
+    fi
+
+    "$uaputl_bin" -i uap0 bss_start >/dev/null 2>&1 || :
+
+    heal_ok=no
+    post_ch=
+    if [ "$heal_cfg_applied" = yes ]; then
+        hwait=0
+        while [ "$hwait" -le 5 ]; do
+            if uap_bss_started; then
+                post_ssid=$(read_uap_ssid) || post_ssid=
+                post_ch=$(read_uap_channel) || post_ch=
+                if [ "$post_ssid" = "$cfg_ssid" ] && [ -n "$post_ch" ]; then
+                    heal_ok=yes
+                    post_ssid=
+                    break
+                fi
+                post_ssid=
+            fi
+            [ "$hwait" -lt 5 ] && sleep 1 2>/dev/null || :
+            hwait=$((hwait + 1))
+        done
+    else
+        post_ch=$(read_uap_channel) || post_ch=
+    fi
+
+    if [ "$heal_ok" = yes ]; then
+        acs_state_line="ok mode=$heal_mode ch=$post_ch"
+        daemon_log "wifi_ap_acs_heal=ok mode=$heal_mode ch=$post_ch"
+    else
+        acs_state_line="fail mode=$heal_mode ch=${post_ch:-unknown}"
+        daemon_log "wifi_ap_acs_heal=fail mode=$heal_mode ch=${post_ch:-unknown}"
+    fi
+    echo "$acs_state_line" > "$ram/wifi_ap_acs.state.tmp" 2>/dev/null && \
+        chmod 644 "$ram/wifi_ap_acs.state.tmp" 2>/dev/null && \
+        mv -f "$ram/wifi_ap_acs.state.tmp" "$ram/wifi_ap_acs.state" 2>/dev/null || \
+        rm -f "$ram/wifi_ap_acs.state.tmp" 2>/dev/null
+
+    cfg_ssid=
+    post_ssid=
+    sys_cfg_out=
+    return 0
+}
+
+setup_wireless_ap() {
+    heal_uap0_bare_channel_zero
+
+    fresh_ch=$(read_uap_channel) || fresh_ch=
+    if [ -n "$fresh_ch" ]; then
+        wifi_channel=$fresh_ch
+    fi
 
     uap_mac_hex=$(ifconfig uap0 2>&1 | awk '
         {
@@ -773,18 +1036,25 @@ setup_wireless_ap() {
 
     ensure_wifi_ie || :
 
-    if [ "$pf_loaded_by_us" != yes ] && [ -x "$pfctl_bin" ] && build_pf_wireless_conf "$ram/pf.wireless.conf"; then
-        if "$pfctl_bin" -nf "$ram/pf.wireless.conf" >/dev/null 2>&1 && "$pfctl_bin" -f "$ram/pf.wireless.conf" >/dev/null 2>&1; then
-            pf_loaded_by_us=yes
-            if [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
-                "$pfctl_bin" -a dns_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
-                "$pfctl_bin" -a wlan_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
-                "$pfctl_bin" -a mmi_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+    if [ "$pf_checked_by_us" != yes ] && [ -x "$pfctl_bin" ]; then
+        ensure_pf_tmp_all || :
+        if "$pfctl_bin" -sr 2>/dev/null | awk 'index($0, "on uap0") > 0 && index($0, "5000:5001") > 0 { ok = 1; exit } END { exit ok ? 0 : 1 }'; then
+            pf_checked_by_us=yes
+            daemon_log 'pf_wireless=already_active'
+        elif [ "$pf_conf_wireless" = yes ] && [ -r "${WCP_ROOT}/tmp/pf.conf" ]; then
+            if "$pfctl_bin" -f "${WCP_ROOT}/tmp/pf.conf" >/dev/null 2>&1; then
+                pf_checked_by_us=yes
+                pf_loaded_by_us=yes
+                if [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
+                    "$pfctl_bin" -a dns_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+                    "$pfctl_bin" -a wlan_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+                    "$pfctl_bin" -a mmi_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+                fi
+                ifconfig pflog0 down >/dev/null 2>&1 || :
+                daemon_log 'pf_wireless=loaded'
+            else
+                daemon_log 'pf_wireless=load_fail'
             fi
-            ifconfig pflog0 down >/dev/null 2>&1 || :
-            daemon_log 'pf_wireless=loaded'
-        else
-            daemon_log 'pf_wireless=load_fail'
         fi
     fi
 }
