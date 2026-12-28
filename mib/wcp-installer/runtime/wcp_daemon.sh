@@ -21,8 +21,16 @@ if [ ! -x "$pfctl_bin" ]; then
     pfctl_bin=$(command -v pfctl 2>/dev/null || echo "")
 fi
 
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 daemon_log() {
-    mkdir -p "$ram" 2>/dev/null || return 0
+    ensure_dir "$ram" || return 0
     echo "$1" >> "$ram/daemon.log" 2>/dev/null || :
 }
 
@@ -42,9 +50,9 @@ snapshot_logs_to_sd() {
     [ -n "$sd_dir" ] && [ -d "$sd_dir" ] || return 1
     log_root="$sd_dir/MHI2_WCP_LOGS"
     if [ ! -d "$log_root" ]; then
-        mkdir -p "$log_root" 2>/dev/null || {
+        ensure_dir "$log_root" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$log_root" 2>/dev/null || return 1
+            ensure_dir "$log_root" || return 1
         }
     fi
 
@@ -68,9 +76,9 @@ snapshot_logs_to_sd() {
             next_idx=1
         fi
         echo "$next_idx" > "$log_root/.next_snap.tmp" 2>/dev/null && mv -f "$log_root/.next_snap.tmp" "$log_root/.next_snap" 2>/dev/null || :
-        mkdir -p "$target_dir" 2>/dev/null || {
+        ensure_dir "$target_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$target_dir" 2>/dev/null || return 1
+            ensure_dir "$target_dir" || return 1
         }
         for oldf in "$target_dir"/*.log; do
             [ -e "$oldf" ] && rm -f "$oldf" 2>/dev/null || :
@@ -89,9 +97,9 @@ snapshot_logs_to_sd() {
             n=$((n + 1))
         done
         [ -n "$target_dir" ] || return 2
-        mkdir -p "$target_dir" 2>/dev/null || {
+        ensure_dir "$target_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$target_dir" 2>/dev/null || return 1
+            ensure_dir "$target_dir" || return 1
         }
     fi
 
@@ -191,7 +199,7 @@ ensure_pf_tmp_all() {
     pf_tmp_status=fail
     pf_conf_wireless=no
     pf_tmp_dir="${WCP_ROOT}/tmp"
-    mkdir -p "$pf_tmp_dir" 2>/dev/null || return 1
+    ensure_dir "$pf_tmp_dir" || return 1
     pf_total=0
     pf_gen_ok=0
     pf_gen_fb=0
@@ -258,7 +266,7 @@ if [ "${1:-}" = snapshot_once ]; then
     exit $?
 fi
 
-mkdir -p "$ram" 2>/dev/null || exit 1
+ensure_dir "$ram" || exit 1
 if [ -r "$ram/daemon.pid" ]; then
     existing_pid=$(awk 'NR == 1 && $1 ~ /^[0-9]+$/ {print $1}' "$ram/daemon.pid" 2>/dev/null)
     if [ -n "$existing_pid" ] && [ "$existing_pid" != "$$" ] && kill -0 "$existing_pid" 2>/dev/null; then
@@ -331,7 +339,7 @@ while [ ! -d "${WCP_ROOT}/mnt/ota" ] && [ "$ota_wait" -lt 30 ]; do
     ota_wait=$((ota_wait + 1))
 done
 pair_dir="$ota_base/pair"
-mkdir -p "$pair_dir" "$ota_base/conf" "$ram/pair_store" "$ram/pair_synced" 2>/dev/null || :
+ensure_dir "$ota_base" "$pair_dir" "$ota_base/conf" "$ram" "$ram/pair_store" "$ram/pair_synced" || :
 chmod 700 "$ram/pair_store" 2>/dev/null || :
 
 valid_uuid_from_file() {

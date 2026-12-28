@@ -88,6 +88,14 @@ MISSING_QNX_CMD_RE = re.compile(
 )
 
 
+def _line_has_unguarded_mkdir_p(line: str) -> bool:
+    if not re.search(r'\bmkdir\b[^\n]*\s-p\b', line):
+        return False
+    if re.search(r'\[\s+-d\s+[^\]]+\]\s*\|\|.*\bmkdir\b[^\n]*\s-p\b', line):
+        return False
+    return True
+
+
 def _line_has_forbidden_qnx_cmd(line: str) -> str | None:
     stripped = line.strip()
     if '[[' in line or ']]' in line:
@@ -140,6 +148,19 @@ def run_static_checks(sh_bin: str):
         assert _line_has_forbidden_qnx_cmd(bad) is not None, f'Linter failed to catch: {bad}'
     for good in ('ls -l "$f" > "$ram/foo.stat"', 'src_stat=1', 'status=ok', 'echo "date check skipped"', 'train_match=yes', 'if true; then'):
         assert _line_has_forbidden_qnx_cmd(good) is None, f'Linter false-positive on: {good}'
+    for bad_mk in (
+        'mkdir -p "$pf_tmp_dir" 2>/dev/null || return 1',
+        'if [ -n "$d" ] && mkdir -p "$d"; then',
+        'mkdir -p /tmp/x',
+    ):
+        assert _line_has_unguarded_mkdir_p(bad_mk), f'Linter failed to catch bare mkdir -p: {bad_mk}'
+    for good_mk in (
+        '[ -d "$RAM" ] || mkdir "$RAM" 2>/dev/null || mkdir -p "$RAM" 2>/dev/null || :',
+        '[ -d "$d" ] || mkdir -p "$d" 2>/dev/null',
+        'ensure_dir "$pf_tmp_dir" || return 1',
+        'mkdir "$d" 2>/dev/null',
+    ):
+        assert not _line_has_unguarded_mkdir_p(good_mk), f'Linter false-positive on mkdir: {good_mk}'
 
     all_files = sorted(p for p in PKG_SRC.rglob('*') if p.is_file())
     assert len(all_files) >= 14
@@ -178,6 +199,18 @@ def run_static_checks(sh_bin: str):
                 if st.startswith('#'):
                     continue
                 assert not re.search(r'\brmdir\b', st), f'{p.name}:{idx}: rmdir is absent on P0916 QNX MMX: {st}'
+            # Forbid bare mkdir -p outside ensure_dir() or same-line [ -d ... ] || guard (QNX symlink mkdir -p bug)
+            in_ensure_dir = False
+            for idx, line in enumerate(text.splitlines(), start=1):
+                st = line.strip()
+                if st.startswith('ensure_dir()'):
+                    in_ensure_dir = True
+                elif in_ensure_dir and st == '}':
+                    in_ensure_dir = False
+                elif not in_ensure_dir and not st.startswith('#'):
+                    assert not _line_has_unguarded_mkdir_p(line), (
+                        f'{p.name}:{idx}: bare mkdir -p outside ensure_dir() or [ -d ] guard: {line}'
+                    )
 
         if p.suffix == '.esd':
             screen_lines = [ln.strip() for ln in text.splitlines() if ln.strip().startswith('screen ')]
@@ -208,8 +241,59 @@ def run_static_checks(sh_bin: str):
     print(f'PASS: Static checks passed on {len(all_files)} wcp-installer files.')
 
 
+def write_qnx_mkdir_mock(dest_dir: Path):
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_sh = dest_dir / 'mkdir'
+    mkdir_sh.write_text(
+        """#!/bin/sh
+real_mkdir=/usr/bin/mkdir
+[ -x "$real_mkdir" ] || real_mkdir=/bin/mkdir
+if [ "${WCP_TEST_QNX_SYMLINK_MKDIR:-0}" = 1 ]; then
+    has_p=no
+    for arg in "$@"; do
+        case "$arg" in
+            -p) has_p=yes ;;
+            -*) ;;
+        esac
+    done
+    if [ "$has_p" = yes ]; then
+        for arg in "$@"; do
+            case "$arg" in -*) continue ;; esac
+            norm=${arg%/}
+            if [ -L "$norm" ]; then
+                echo "mkdir: $arg: File exists" >&2
+                exit 1
+            fi
+            if [ -n "${WCP_TEST_QNX_SYMLINK_PATHS:-}" ]; then
+                old_ifs=$IFS
+                IFS='|'
+                for sp in $WCP_TEST_QNX_SYMLINK_PATHS; do
+                    sp_norm=${sp%/}
+                    [ -n "$sp_norm" ] || continue
+                    case "$norm" in
+                        "$sp_norm"|"$sp_norm"/*)
+                            IFS=$old_ifs
+                            echo "mkdir: $arg: File exists" >&2
+                            exit 1
+                            ;;
+                    esac
+                done
+                IFS=$old_ifs
+            fi
+        done
+    fi
+fi
+exec "$real_mkdir" "$@"
+""",
+        encoding='utf-8',
+        newline='\n',
+    )
+    mkdir_sh.chmod(0o755)
+
+
 def write_mock_tools(mock_bin: Path, root: Path):
     mock_bin.mkdir(parents=True, exist_ok=True)
+    write_qnx_mkdir_mock(mock_bin)
     state_file = root / '.mock_app_mode'
     state_file.write_text('ro\n', encoding='utf-8')
     log_file = root / '.mock_cmds.log'
@@ -1175,6 +1259,7 @@ def run_integration_tests(sh_bin: str, app_image: Path, *, profile: str = 'p0916
 
         dmock = td_path / 'dmock_bin'
         dmock.mkdir(parents=True, exist_ok=True)
+        write_qnx_mkdir_mock(dmock)
         for tool_name, tool_body in {
             'uaputl': """#!/bin/sh
 echo "uaputl $*" >> "$WCP_ROOT/.dmock_cmds.log"
@@ -2356,6 +2441,137 @@ exit 0
         proc_9s5.wait(timeout=10)
         assert proc_9s5.returncode == 0
         print('PASS: CLU8P Channel=0 self-heal, single-boot fuse, zero-trigger matrix & wcp_rearm channel refresh verified.', flush=True)
+
+        # 9t: QNX strict symlink mkdir -p regression (ensure_dir() guards across daemon, wrapper, prep, GEM & installer)
+        qroot = td_path / 'qnx_symlink_root'
+        for rel in (
+            'tmp',
+            'ramdisk',
+            'var/run',
+            'etc/eso/production',
+            'mnt/app/eso/bin/apps',
+            'mnt/app/mhi2_wcp/bin',
+            'mnt/app/mhi2_wcp/lib',
+            'mnt/app/mhi2_wcp/gem',
+            'mnt/ota/mhi2_wcp/pair',
+            'mnt/ota/system/core/02',
+            'fs/sda0/MHI2_WCP_CORES',
+            'dev/ooc',
+        ):
+            (qroot / rel).mkdir(parents=True, exist_ok=True)
+        (qroot / 'dev/ooc/startup').write_text('normal', encoding='utf-8')
+        (qroot / 'etc/eso/production/dio_manager.json').write_text(
+            '{"env":["MDNS_DIRECTLINK_IFACE=carplay0"]}\n', encoding='utf-8', newline='\n'
+        )
+        (qroot / 'etc/pf.conf').write_text(pf_stock_base, encoding='utf-8', newline='\n')
+        for ext_name in ('pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            (qroot / 'etc' / ext_name).write_text(pf_stock_ext, encoding='utf-8', newline='\n')
+        for src_rel, dst_rel in (
+            ('runtime/wcp_daemon.sh', 'mnt/app/mhi2_wcp/wcp_daemon.sh'),
+            ('runtime/wcp_prep_ram.sh', 'mnt/app/mhi2_wcp/wcp_prep_ram.sh'),
+            ('gem/disable.sh', 'mnt/app/mhi2_wcp/gem/disable.sh'),
+            ('gem/export_logs.sh', 'mnt/app/mhi2_wcp/gem/export_logs.sh'),
+            ('wrappers/connectionmanager.wrapper.sh', 'mnt/app/eso/bin/apps/connectionmanager'),
+        ):
+            shutil.copyfile(PKG_SRC / src_rel, qroot / dst_rel)
+            (qroot / dst_rel).chmod(0o755)
+        (qroot / 'mnt/app/mhi2_wcp/lib/libp0916_wcp_hook.so').write_bytes(b'DUMMY_HOOK')
+        (qroot / 'mnt/app/mhi2_wcp/bin/connectionmanager').write_text(
+            '#!/bin/sh\necho "CM_TARGET_RUN" > "$WCP_ROOT/cm_exec.out"\nexit 0\n', encoding='utf-8', newline='\n'
+        )
+        (qroot / 'mnt/app/mhi2_wcp/bin/connectionmanager').chmod(0o755)
+        (qroot / 'mnt/app/eso/bin/apps/connectionmanager.orig').write_text(
+            '#!/bin/sh\necho "CM_ORIG_RUN" > "$WCP_ROOT/cm_exec.out"\nexit 0\n', encoding='utf-8', newline='\n'
+        )
+        (qroot / 'mnt/app/eso/bin/apps/connectionmanager.orig').chmod(0o755)
+
+        q_symlinks = '|'.join(
+            (qroot / rel).as_posix()
+            for rel in ('tmp', 'ramdisk', 'var/run', 'mnt/ota/mhi2_wcp', 'fs/sda0/MHI2_WCP_CORES')
+        )
+        q_env = {
+            'WCP_TEST_QNX_SYMLINK_MKDIR': '1',
+            'WCP_TEST_QNX_SYMLINK_PATHS': q_symlinks,
+        }
+
+        # Negative sanity check: raw mkdir -p on symlinked /tmp MUST fail under mock
+        r_neg_mk = subprocess.run(
+            [sh_bin, '-c', 'PATH="$WCP_TEST_PATH:$PATH"; mkdir -p "$1"', '_', (qroot / 'tmp').as_posix()],
+            env={**os.environ, 'WCP_TEST_PATH': to_msys_path(dmock), **q_env},
+            capture_output=True,
+            text=True,
+        )
+        assert r_neg_mk.returncode != 0 and 'File exists' in r_neg_mk.stderr, (r_neg_mk.returncode, r_neg_mk.stderr)
+
+        # 9t-1: wcp_daemon.sh gen_pf_all succeeds on symlinked /tmp
+        r_q_pf = run_sh(sh_bin, qroot / 'mnt/app/mhi2_wcp/wcp_daemon.sh', ['gen_pf_all'], qroot, dmock, extra_env=q_env)
+        assert r_q_pf.stdout.strip() == 'ok(4/4)', r_q_pf.stdout
+        for pf_f in ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            assert '5000:5001' in (qroot / 'tmp' / pf_f).read_text(encoding='utf-8')
+
+        # 9t-2: connectionmanager.wrapper.sh succeeds and execs target (not .orig)
+        for pf_f in ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'):
+            (qroot / 'tmp' / pf_f).unlink(missing_ok=True)
+        run_sh(sh_bin, qroot / 'mnt/app/eso/bin/apps/connectionmanager', [], qroot, dmock, extra_env=q_env)
+        assert (qroot / 'cm_exec.out').read_text(encoding='utf-8').strip() == 'CM_TARGET_RUN'
+        q_wlog = (qroot / 'ramdisk/p0916-btstack-trial/wrapper.log').read_text(encoding='utf-8')
+        assert 'connectionmanager: pf_tmp=ok(4/4)' in q_wlog and 'connectionmanager: exec_target' in q_wlog, q_wlog
+
+        # 9t-3: wcp_prep_ram.sh succeeds on symlinked /ramdisk and /var/run
+        run_sh(sh_bin, qroot / 'mnt/app/mhi2_wcp/wcp_prep_ram.sh', [], qroot, dmock, extra_env={**q_env, 'WCP_SKIP_DAEMON': '1'})
+        assert (qroot / 'var/run/mdnsd').is_dir()
+        assert (qroot / 'ramdisk/p0916-btstack-trial/pair_store').is_dir()
+        assert (qroot / 'ramdisk/p0916-btstack-trial/dio_cfg/dio_manager.json').is_file()
+        assert (qroot / 'ramdisk/p0916-btstack-trial/prep.done').is_file()
+
+        # 9t-4: gem/disable.sh succeeds on symlinked /mnt/ota/mhi2_wcp
+        r_q_dis = run_sh(sh_bin, qroot / 'mnt/app/mhi2_wcp/gem/disable.sh', [], qroot, dmock, extra_env=q_env)
+        assert '[DONE]' in r_q_dis.stdout
+        assert (qroot / 'mnt/ota/mhi2_wcp/disabled').is_file()
+
+        # 9t-5: gem/export_logs.sh grabs 2 new allowlisted cores inside same numeric subdir 02/
+        (qroot / 'ramdisk/p0916-btstack-trial/daemon.log').write_text('qnx_symlink_test=ok\n', encoding='utf-8')
+        (qroot / 'mnt/ota/system/core/02/btstack.new1.core.gz').write_bytes(b'NEW_BT_CORE_1')
+        (qroot / 'mnt/ota/system/core/02/dio_manager.new2.core.gz').write_bytes(b'NEW_DIO_CORE_2')
+        (qroot / 'fs/sda0/MHI2_WCP_GRAB_CORES.TXT').write_text('', encoding='utf-8')
+        r_q_exp = run_sh(sh_bin, qroot / 'mnt/app/mhi2_wcp/gem/export_logs.sh', [], qroot, dmock, extra_env=q_env)
+        assert 'Core grab: copied=2 (trigger removed)' in r_q_exp.stdout, r_q_exp.stdout
+        assert (qroot / 'fs/sda0/MHI2_WCP_CORES/grab-01/02/btstack.new1.core.gz').read_bytes() == b'NEW_BT_CORE_1'
+        assert (qroot / 'fs/sda0/MHI2_WCP_CORES/grab-01/02/dio_manager.new2.core.gz').read_bytes() == b'NEW_DIO_CORE_2'
+
+        # 9t-6: wcp_installer.sh check -> install -> restore under strict QNX symlink mkdir -p
+        qinst_base = td_path / 'qnx_inst_sim'
+        qinst_root, qinst_mock = build_sim_root(qinst_base, stock_bins, primary_train=primary_train)
+        (qinst_root / 'tmp').mkdir(parents=True, exist_ok=True)
+        qinst_sd = qinst_root / 'fs/sda0'
+        qinst_base_snap = tree_snapshot(qinst_root)
+        qinst_env = {
+            **qnx_ro_env,
+            'WCP_TEST_QNX_SYMLINK_MKDIR': '1',
+            'WCP_TEST_QNX_SYMLINK_PATHS': '|'.join(
+                (qinst_root / rel).as_posix() for rel in ('tmp', 'ramdisk', 'mnt/ota/mhi2_wcp')
+            ),
+        }
+        r_qi_chk = run_sh(
+            sh_bin, pkg_v2 / 'wcp_installer.sh',
+            ['check', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', qinst_sd.as_posix()],
+            qinst_root, qinst_mock, extra_env=qinst_env,
+        )
+        assert 'MHI2 WCP CHECK: PASS' in r_qi_chk.stdout
+        r_qi_ins = run_sh(
+            sh_bin, pkg_v2 / 'wcp_installer.sh',
+            ['install', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', qinst_sd.as_posix()],
+            qinst_root, qinst_mock, extra_env=qinst_env,
+        )
+        assert 'MHI2 WCP INSTALL: PASS' in r_qi_ins.stdout
+        r_qi_rst = run_sh(
+            sh_bin, pkg_v2 / 'wcp_installer.sh',
+            ['restore', '--pkg-dir', pkg_v2.as_posix(), '--sd-dir', qinst_sd.as_posix()],
+            qinst_root, qinst_mock, extra_env=qinst_env,
+        )
+        assert 'MHI2 WCP RESTORE: PASS' in r_qi_rst.stdout
+        assert tree_snapshot(qinst_root) == qinst_base_snap
+        print('PASS: QNX symlink mkdir -p regression (gen_pf_all, wrapper, prep, disable, export_logs, installer) verified.', flush=True)
 
     print(f'PASS: [{profile}] Native Wireless CarPlay installation, recovery, runtime and GEM scenarios.')
 

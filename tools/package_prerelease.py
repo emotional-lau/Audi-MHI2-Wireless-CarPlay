@@ -48,7 +48,7 @@ PROFILE_PACKAGE_DEFAULTS: dict[str, dict] = {
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AUG22_MU1438.txt',
     },
     'au57x_k1006_2': {
-        'version': 'au57x-k1006_2-test2',
+        'version': 'au57x-k1006_2-test3',
         'zip_dt': (2026, 12, 28, 0, 0, 0),
         'readme': REPO_ROOT / 'mib/wcp-installer/release/README_AU57X_K1006_2.txt',
     },

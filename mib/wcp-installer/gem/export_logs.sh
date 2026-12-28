@@ -7,6 +7,14 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 echo '=== MHI2 Wireless CarPlay - Export Logs ==='
 echo 'Running: locating SD card ...'
 daemon_sh="${WCP_ROOT}/mnt/app/mhi2_wcp/wcp_daemon.sh"
@@ -139,9 +147,9 @@ if [ -n "$grab_trig" ]; then
     core_base="${WCP_ROOT}/mnt/ota/mhi2_wcp/core_baseline.txt"
     cores_root="$sd_dir/MHI2_WCP_CORES"
     if [ ! -d "$cores_root" ]; then
-        mkdir -p "$cores_root" 2>/dev/null || {
+        ensure_dir "$cores_root" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$cores_root" 2>/dev/null || :
+            ensure_dir "$cores_root" || :
         }
     fi
     grab_dir=
@@ -159,9 +167,9 @@ if [ -n "$grab_trig" ]; then
             gn=$((gn + 1))
         done
         if [ -n "$grab_dir" ]; then
-            mkdir -p "$grab_dir" 2>/dev/null || {
+            ensure_dir "$grab_dir" || {
                 [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-                mkdir -p "$grab_dir" 2>/dev/null || grab_dir=
+                ensure_dir "$grab_dir" || grab_dir=
             }
         fi
     fi
@@ -205,7 +213,7 @@ if [ -n "$grab_trig" ]; then
                         core_name_allowed "$sbn" || continue
                         srel="$sub/$sbn"
                         in_core_baseline "$srel" && continue
-                        mkdir -p "$grab_dir/$sub" 2>/dev/null || continue
+                        ensure_dir "$grab_dir/$sub" || continue
                         if cp "$scf" "$grab_dir/$sub/$sbn.tmp" 2>/dev/null && mv -f "$grab_dir/$sub/$sbn.tmp" "$grab_dir/$sub/$sbn" 2>/dev/null; then
                             grab_copied=$((grab_copied + 1))
                             grab_list="${grab_list}  - ${srel}

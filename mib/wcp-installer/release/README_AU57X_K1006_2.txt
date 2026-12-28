@@ -1,5 +1,5 @@
 ================================================================================
-Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test2
+Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test3
 ================================================================================
 
 [简体中文说明在前 | English Instructions Follow Below]
@@ -21,7 +21,7 @@ Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test2
    - 安装前请务必通过 M.I.B. 对车机进行完整原厂备份！
 
 3. 严格固件锁与测试范围：
-   - 本包为定向实车测试包（au57x-k1006_2-test2），严格锁定国行奥迪经典 Harman MHI2
+   - 本包为定向实车测试包（au57x-k1006_2-test3），严格锁定国行奥迪经典 Harman MHI2
      （A6/A7 C7.5 等 MLB 平台，HW 50 与 HW 70 原厂核心程序逐字节一致）：
      * CachedTrain.txt 放行列表：
          MHI2_CN_AU57x_K1006_2
@@ -34,7 +34,18 @@ Audi MHI2 CN AU57x K1006_2 (MU1005) Wireless CarPlay - au57x-k1006_2-test2
      不适用于 MHI2Q_*、MHIG_*、MST2_*、MH2P_*。
 
 --------------------------------------------------------------------------------
-test2 更新亮点（相比 test1）
+test3 更新亮点（相比 test2，纯脚本修复、零二进制改动）
+--------------------------------------------------------------------------------
+0. 修复 QNX 精简 mkdir -p 对已存在符号链接目录（如 /tmp）返回非零导致的回退问题：
+   - 在全部 9 份运行期、安装器、GEM 与 Wrapper 脚本中引入统一 ensure_dir() 防护
+     （先判定 [ -d ] 跳过已存在目录/符号链接，优先直调 mkdir，必要时再兜底），
+     根治此前车机 /tmp 为符号链接时 mkdir -p 报 File exists 导致 ensure_pf_tmp_all()
+     提前退出、connectionmanager.wrapper.sh 回退原厂 .orig 的问题。
+   - 纯 Shell 修复，全部二进制载荷与 test2 100% 逐字节一致；支持从 test1 或 test2
+     直接覆盖原地升级（自动保留既有配对数据与原厂备份）。
+
+--------------------------------------------------------------------------------
+已保留的 test2 核心修复（已获 iOS 16.4.1 / SIM 4G 实车验证）
 --------------------------------------------------------------------------------
 1. 无线音频 /info 能力表收敛修复（针对 iOS 15 / iOS 16 音频外放问题）：
    - 按无线 CarPlay 规范收敛 /info 中上报的 8 项 audioFormats 并对齐 audioLatencies
@@ -57,8 +68,8 @@ test2 更新亮点（相比 test1）
    - GEM 控制页（=>MHI2_WCP<=）与状态页加入免费开源（GNU GPLv3）防骗提示；优化
      Export Logs 控制台行宽，并在 diag.txt 新增当前信道、自愈状态与 /tmp/pf.*.conf
      只读诊断（零隐私泄露）。
-5. 支持从 test1 原地升级：
-   - 已安装 au57x-k1006_2-test1 的车辆可直接用本包覆盖 SD 卡 mod/custom.sh 与
+5. 支持从 test1 / test2 原地升级：
+   - 已安装 au57x-k1006_2-test1 或 test2 的车辆可直接用本包覆盖 SD 卡 mod/custom.sh 与
      mod/mhi2_wcp/，先运行 CHECK 确认通过，再将 ACTION.txt 改为 INSTALL 原地升级
      （自动保留既有配对数据与原厂备份）。
 
@@ -161,7 +172,7 @@ English Guide
    - Provided "AS IS" without warranty. Modifying or patching a head unit carries
      inherent risk. You assume all risk. Always create a full M.I.B. backup first.
 
-3. STRICT FIRMWARE LOCK (au57x-k1006_2-test2):
+3. STRICT FIRMWARE LOCK (au57x-k1006_2-test3):
    - Strictly locked to CN Audi classic Harman MHI2 (A6/A7 C7.5, HW 50 & HW 70):
      * CachedTrain.txt allowlist: MHI2_CN_AU57x_K1006_2 (MU1005)
      * OEM ELF SHA-1 locks:
@@ -171,28 +182,25 @@ English Guide
    - NOT for P0916, P1003, K0730, K3663, P5089, K3346, MHI2Q_*, MHIG_*, MST2_*,
      or MH2P_*.
 
-4. WHAT'S NEW IN test2 (vs test1):
-   - Wireless audio /info convergence fix (for iOS 15 / iOS 16 no-audio issue):
-     converges /info audioFormats to 8 spec-aligned entries and aligns
-     audioLatencies (removing incompatible combinations and adding explicit
-     compatibility/default/alert entries) to fix phone-speaker-only playback
-     where zero audio stream SETUP requests occurred, plus adds lightweight
-     INFO_SERVED feat= and modesChanged appStates diagnostic logging.
-   - SIM / 4G (ecm0 / mlan0 / ppp0) PF coexistence fix: redirects
-     connectionmanager PF config paths to /tmp/pf.*.conf and pre-generates 4
-     wireless-enabled PF configs at startup, preserving SIM data while stopping
-     the ~45 s pf.ecm0.conf reload from blocking uap0 CarPlay ports 5000/5353.
-   - Factory bare Channel=0 AP self-heal & live channel refresh: single-shot
-     boot self-heal to 20 MHz ACS (Channel=0,1; fallback Channel=6) when bare
-     Channel=0 leaves uap0 unconfigured, plus live wifi_channel refresh.
-     Setting a fixed channel (1 / 6 / 11) in GEM and rebooting MMI is still
-     recommended to prevent relapse if the hotspot is toggled manually.
-   - GEM & diagnostics: adds GNU GPLv3 anti-scam notice in =>MHI2_WCP<= and
-     status output, wraps Core grab console output, and adds 3 zero-PII lines
-     to diag.txt (sys_cfg_channel, wifi_ap_acs, /tmp/pf.*.conf).
-   - In-place upgrade from test1: overwrite mod/custom.sh and mod/mhi2_wcp/ on
-     the SD card, verify CHECK, then set ACTION.txt=INSTALL (preserves existing
-     pairing data and stock backups).
+4. WHAT'S NEW IN test3 (vs test2, pure Shell fix, zero binary changes):
+   - QNX symlink mkdir -p fix: introduces a unified POSIX ensure_dir() guard
+     across all 9 runtime, installer, GEM, and wrapper scripts (skipping
+     existing dirs/symlinks via [ -d ] and preferring plain mkdir over mkdir -p)
+     to fix QNX mkdir -p returning non-zero "File exists" on symlinked /tmp
+     (which previously aborted ensure_pf_tmp_all() and caused
+     connectionmanager.wrapper.sh to fall back to stock .orig).
+   - Retains all verified test2 fixes with byte-identical binaries:
+     * Wireless audio /info convergence fix (verified on iOS 16.4.1 across
+       media 102, navigation 101, and Siri/call 100 streams).
+     * SIM / 4G (ecm0 / mlan0 / ppp0) PF firewall coexistence via /tmp/pf.*.conf.
+     * Factory bare Channel=0 single-shot boot AP self-heal (Channel=0,1;
+       fallback Channel=6) and live wifi_channel refresh. Setting a fixed
+       channel (1 / 6 / 11) in GEM and cold-rebooting MMI is still recommended.
+     * GEM anti-scam notice (GNU GPLv3), wrapped Core grab console output, and
+       3 zero-PII diagnostic lines in diag.txt.
+   - In-place upgrade from test1 or test2: overwrite mod/custom.sh and
+     mod/mhi2_wcp/ on the SD card, verify CHECK, then set ACTION.txt=INSTALL
+     (preserves existing pairing data and stock backups).
 
 5. PREREQUISITES & TEST FLOW (CHECK -> INSTALL -> LOGS -> RESTORE):
    - Prerequisites: factory Wi-Fi AP (uap0), OEM wired CarPlay activated, M.I.B.

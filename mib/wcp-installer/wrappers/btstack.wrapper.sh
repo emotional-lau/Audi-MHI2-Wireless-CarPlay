@@ -13,7 +13,7 @@ RAM="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
 wlog() {
     if [ -d "${WCP_ROOT}/ramdisk" ]; then
-        mkdir -p "$RAM" 2>/dev/null || :
+        [ -d "$RAM" ] || mkdir "$RAM" 2>/dev/null || mkdir -p "$RAM" 2>/dev/null || :
         echo "$1" >> "$RAM/wrapper.log" 2>/dev/null || :
     fi
 }

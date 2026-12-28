@@ -7,10 +7,18 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 echo '=== MHI2 Wireless CarPlay - Disable ==='
 echo 'Running: writing disabled flag ...'
 ota_base="${WCP_ROOT}/mnt/ota/mhi2_wcp"
-mkdir -p "$ota_base" 2>/dev/null || {
+ensure_dir "$ota_base" || {
     echo 'MHI2 WCP ERROR: /mnt/ota/mhi2_wcp unavailable.'
     echo '----------------------------------------'
     echo '[FAILED] Operation failed. Press BACK to exit.'

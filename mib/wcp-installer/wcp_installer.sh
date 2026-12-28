@@ -83,14 +83,22 @@ if [ -z "$sd_dir" ]; then
     done
 fi
 
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 log_file=
 init_sd_log() {
     [ -n "$sd_dir" ] && [ -d "$sd_dir" ] || return 0
     diag_dir="$sd_dir/MHI2_WCP_DIAG"
     if [ ! -d "$diag_dir" ]; then
-        mkdir -p "$diag_dir" 2>/dev/null || {
+        ensure_dir "$diag_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$diag_dir" 2>/dev/null || return 0
+            ensure_dir "$diag_dir" || return 0
         }
     fi
     idx=1
@@ -132,7 +140,7 @@ safe_rm_owned_dir() {
 }
 
 acquire_lock() {
-    mkdir -p "${WCP_ROOT}/ramdisk" 2>/dev/null || return 1
+    ensure_dir "${WCP_ROOT}/ramdisk" || return 1
     if (set -C; echo "$$" > "$LOCK_FILE") 2>/dev/null; then
         return 0
     fi
@@ -345,7 +353,7 @@ target_sha_for() {
 prepare_binaries() {
     dest_bin_dir=$1
     dest_lib_dir=$2
-    mkdir -p "$dest_bin_dir" "$dest_lib_dir" || return 1
+    ensure_dir "$dest_bin_dir" "$dest_lib_dir" || return 1
     pb_tool="$APP_OWNED/.stage/wcp_patch"
     check_manifest_pin || return 1
     verify_pkg_file tools/wcp_patch || return 1
@@ -648,7 +656,7 @@ rollback_install() {
 
 migrate_legacy_ota() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED/pair" "$OTA_OWNED/conf" 2>/dev/null || return 1
+    ensure_dir "$OTA_OWNED" "$OTA_OWNED/pair" "$OTA_OWNED/conf" || return 1
     migrated=no
     if [ -d "$OTA_LEGACY" ]; then
         if [ "${WCP_TEST_FAIL_AT:-}" = ota_migrate ]; then
@@ -706,7 +714,7 @@ migrate_legacy_ota() {
 
 import_sd_data_once() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED/pair" "$OTA_OWNED/conf" 2>/dev/null || return 1
+    ensure_dir "$OTA_OWNED" "$OTA_OWNED/pair" "$OTA_OWNED/conf" || return 1
     sd_pair_dir=
     if [ -n "$sd_dir" ]; then
         if [ -d "$sd_dir/MHI2_WCP_PAIR" ]; then
@@ -753,7 +761,7 @@ import_sd_data_once() {
 
 record_core_baseline() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED" 2>/dev/null || return 0
+    ensure_dir "$OTA_OWNED" || return 0
     core_dir="${WCP_ROOT}/mnt/ota/system/core"
     base_tmp="$OTA_OWNED/core_baseline.txt.tmp"
     base_dst="$OTA_OWNED/core_baseline.txt"
@@ -807,9 +815,9 @@ do_install() {
     if [ "$install_is_upgrade" = no ] && [ -n "$sd_dir" ] && [ -d "$sd_dir" ]; then
         bak_dir="$sd_dir/MHI2_WCP_BACKUP/stock"
         if [ ! -d "$bak_dir" ]; then
-            mkdir -p "$bak_dir" 2>/dev/null || {
+            ensure_dir "$sd_dir/MHI2_WCP_BACKUP" "$bak_dir" || {
                 [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-                mkdir -p "$bak_dir" 2>/dev/null || { log_msg 'MHI2 WCP ERROR: cannot create SD stock backup dir.'; return 1; }
+                ensure_dir "$sd_dir/MHI2_WCP_BACKUP" "$bak_dir" || { log_msg 'MHI2 WCP ERROR: cannot create SD stock backup dir.'; return 1; }
             }
         fi
         for name in btstack smartphone_integrator connectionmanager; do
@@ -828,9 +836,9 @@ do_install() {
     rollback_armed=yes
     trap 'if [ "${rollback_armed:-no}" = yes ]; then rollback_install; fi; release_lock' 0 1 2 15
 
-    mkdir -p "$APP_OWNED" || return 1
+    ensure_dir "$APP_OWNED" || return 1
     safe_rm_owned_dir "$APP_OWNED/.stage" || return 1
-    mkdir -p "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" "$APP_OWNED/.stage/conf" "$APP_OWNED/.stage/gem" || return 1
+    ensure_dir "$APP_OWNED/.stage" "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" "$APP_OWNED/.stage/conf" "$APP_OWNED/.stage/gem" || return 1
 
     prepare_binaries "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" || return 1
     if [ "${WCP_TEST_FAIL_AT:-}" = stage_payload ]; then
@@ -850,7 +858,7 @@ do_install() {
     # Snapshot existing APP_OWNED, wrappers & ESD for upgrade rollback safety, then promote .stage
     if [ "$install_is_upgrade" = yes ]; then
         safe_rm_owned_dir "$APP_OWNED/.prev" || return 1
-        mkdir -p "$APP_OWNED/.prev/wrappers" "$APP_OWNED/.prev/esd" || return 1
+        ensure_dir "$APP_OWNED/.prev" "$APP_OWNED/.prev/wrappers" "$APP_OWNED/.prev/esd" || return 1
         if [ "$app_owned_existed_before" = no ]; then
             : > "$APP_OWNED/.prev/new_app_owned" || return 1
         fi
@@ -1139,9 +1147,9 @@ do_dump() {
     }
     diag_dir="$sd_dir/MHI2_WCP_DIAG"
     if [ ! -d "$diag_dir" ]; then
-        mkdir -p "$diag_dir" 2>/dev/null || {
+        ensure_dir "$diag_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$diag_dir" 2>/dev/null || {
+            ensure_dir "$diag_dir" || {
                 echo 'MHI2 WCP ERROR: cannot create MHI2_WCP_DIAG on SD card.'
                 return 1
             }
