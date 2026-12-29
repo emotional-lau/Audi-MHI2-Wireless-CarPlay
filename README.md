@@ -41,7 +41,7 @@
 | 其他经典 Tegra `MHI2_*` 固件 | 经典 Harman MHI2（需带原厂 Wi‑Fi 热点与有线 CarPlay） | 💬 欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 登记车型与 `Train` 申请适配 | — |
 | 高通 `MHI2Q_*`、`MHIG_*`、`MST2_*`、`MH2P_*` | 非经典 Tegra MHI2 平台 | ❌ **不支持（架构不同）** | — |
 
-> **零成本平滑升级与默认 `ACTION.txt=INSTALL`**：此前已安装 `v0.1.0-beta.1`、`v0.1.0-beta.2`、`v1.0.0` 或既往 `k0730-052prod-test*` / `au57x-k3663-test1` / `au57x-k1006_2-test*` 的车主**无需先卸载还原**，直接覆盖 SD 卡文件并运行 `v1.1.0` 即可。本版默认 `ACTION.txt=INSTALL`，其首行内置完整的只读预检（`CHECK`）——仅当 `manifest.txt` 完整性、固件 `Train` 与三份原厂核心程序 SHA-1 唯一命中全部通过后才会写盘（未命中或冲突零写盘，中途异常自动回滚），同时保留旧 `.orig` 备份与配对数据并自动无损迁移 `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp`。
+> **零成本平滑升级与默认 `ACTION.txt=INSTALL`**：此前已安装 `v0.1.0-beta.1`、`v0.1.0-beta.2`、`v1.0.0` 或既往 `k0730-052prod-test*` / `au57x-k3663-test1` / `au57x-k1006_2-test*` 的车主**无需先卸载还原**，只需先删除 SD 卡上旧的 `mod/mhi2_wcp/` 整目录（切勿合并旧文件），再拷入新版 `mod/custom.sh` 与 `mod/mhi2_wcp/` 运行 `v1.1.0` 即可。本版默认 `ACTION.txt=INSTALL`，其首行内置完整的只读预检（`CHECK`）——仅当 `manifest.txt` 完整性、固件 `Train` 与三份原厂核心程序 SHA-1 唯一命中全部通过后才会写盘（未命中或冲突零写盘，中途异常自动回滚），同时保留旧 `.orig` 备份与配对数据并自动无损迁移 `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp`。
 
 ---
 

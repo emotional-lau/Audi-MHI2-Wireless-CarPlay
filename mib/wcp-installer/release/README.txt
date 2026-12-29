@@ -103,7 +103,8 @@ Audi MHI2 Wireless CarPlay - v1.1.0 (Multi-Firmware Unified Package)
    - 若您的 SD 卡原本已有 mod/custom.sh，请先自行备份。
    - 将本压缩包内的 mod/custom.sh 与 mod/mhi2_wcp/ 复制到 SD 卡第一级 mod/ 目录下。
    - 如需原地无损升级（适用于 v0.1.0-beta.1 / beta.2、v1.0.0 及既往 k0730-052prod-test* /
-     au57x-k3663-test1 / au57x-k1006_2-test*），无需先还原卸载：直接覆盖 SD 卡文件并执行
+     au57x-k3663-test1 / au57x-k1006_2-test*），无需先还原卸载：请先删除 SD 卡上旧的
+     mod/mhi2_wcp/ 整目录（切勿合并旧文件），再复制新版 mod/custom.sh 与 mod/mhi2_wcp/ 并执行
      INSTALL 即可，安装器会自动保留原厂 .orig 备份与配对数据、无损迁移旧 /mnt/ota/p0916_wcp
      状态至 /mnt/ota/mhi2_wcp，并在成功后清理旧目录与旧菜单文件。
    - 压缩包默认 mod/mhi2_wcp/ACTION.txt 首行为 INSTALL（内置完整只读预检，未通过绝不写盘）。
@@ -257,7 +258,9 @@ English Guide
 
 7. INSTALL & SEAMLESS IN-PLACE UPGRADE VIA M.I.B.:
    - Copy mod/custom.sh and mod/mhi2_wcp/ to the root mod/ folder of a FAT32 M.I.B.
-     SD card (keep apps/sbin/sha1sum and back up any pre-existing mod/custom.sh).
+     SD card (keep apps/sbin/sha1sum and back up any pre-existing mod/custom.sh;
+     when upgrading from an earlier release, delete the old mod/mhi2_wcp/ folder
+     on the SD card completely first instead of merging).
    - Upgrading from v0.1.0-beta.1 / beta.2, v1.0.0, or earlier k0730-052prod-test* /
      au57x-k3663-test1 / au57x-k1006_2-test* builds: run INSTALL directly without
      restoring first. Existing OEM .orig backups and pairing data are preserved,
