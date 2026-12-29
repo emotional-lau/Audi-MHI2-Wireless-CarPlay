@@ -27,7 +27,7 @@ def _expect_value_error(fn, label: str) -> None:
 
 def test_discovery_and_reserved() -> None:
     assert wp.SUPPORTED_PROFILES[0] == 'p0916', f'p0916 must be first: {wp.SUPPORTED_PROFILES}'
-    expected = {'p0916', 'k0730_052prod', 'au57x_k3663', 'au57x_k1006_2'}
+    expected = {'p0916', 'k0730_052prod', 'au57x_k3663', 'au57x_k1006_2', 'au43x_p5098'}
     assert set(wp.SUPPORTED_PROFILES) == expected, f'unexpected profiles: {wp.SUPPORTED_PROFILES}'
     assert wp.SCHEMA_PATH.is_file(), f'missing {wp.SCHEMA_PATH}'
     json.loads(wp.SCHEMA_PATH.read_text(encoding='utf-8'))

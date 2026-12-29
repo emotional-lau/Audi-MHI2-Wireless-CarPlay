@@ -2739,8 +2739,8 @@ def run_multi_profile_tests(sh_bin: str, *, profiles: tuple[str, ...] = SUPPORTE
         rej_train = rej_root / 'net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt'
         rej_base = tree_snapshot(rej_root)
 
-        # 2a. Unknown train (MHI2_ER_AU43x_P5098)
-        rej_train.write_text('MHI2_ER_AU43x_P5098\n', encoding='utf-8')
+        # 2a. Unknown train (MHI2_ER_AU99x_P9999)
+        rej_train.write_text('MHI2_ER_AU99x_P9999\n', encoding='utf-8')
         r_unk = run_sh(sh_bin, multi_installer, ['check', '--pkg-dir', multi_pkg.as_posix(), '--sd-dir', rej_sd.as_posix()],
                        rej_root, rej_mock, check=False)
         assert r_unk.returncode != 0 and 'firmware train lock failed (status=no' in r_unk.stdout, r_unk.stdout
