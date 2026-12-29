@@ -63,6 +63,7 @@ flowchart LR
 
 - **What's New in `v1.1.0`**:
   - **Unified 4-in-1 auto-routing installer**: Single archive carrying `profiles/<fw_id>/profile.tsv` (`p0916`, `k0730_052prod`, `au57x_k3663`, `au57x_k1006_2`) routed strictly by `Train` + 3× stock ELF SHA-1, persisting `/mnt/ota/mhi2_wcp/installed_profile.tsv` and displaying `Profile : <id>` in GEM `Status`; default `ACTION.txt=INSTALL` (runs full read-only `CHECK` first).
+  - **Declarative multi-firmware porting interface & offline prober**: Introduces `profiles/_schema.json` and single-directory `profiles/<fw_id>/profile.json` as the single source of truth (auto-discovered, validated, and code-generated into temporary `.h` / `.ld` by `tools/wcp_profiles.py`), plus `tools/probe_firmware.py` to auto-draft ~80% of offsets and fingerprints from a stock backup. Adding another classic MHI2 firmware requires only a single `profiles/<fw_id>/` directory with zero edits to core C/ASM/installer code and zero regression to existing firmwares.
   - **Wireless audio `/info` convergence fix**: Converged 8 `audioFormats` and aligned `audioLatencies` (`102/media=600000`), fixing missing audio stream setup on iOS 15 / iOS 16 across media, navigation, and Siri/voice.
   - **SIM / 4G (`ecm0` / `mlan0` / `ppp0`) PF firewall coexistence**: Redirects `connectionmanager` PF configs to `/tmp/pf.*.conf` with wireless rules pre-generated, keeping onboard SIM data active without overwriting wireless rules.
   - **Factory bare `Channel=0` single-shot boot Wi-Fi AP self-heal**: When `uaputl.cfg` has bare `Channel=0` and live SSID mismatches, triggers a single-shot 20 MHz ACS heal (`Channel=0,1`, fallback `Channel=6`) and refreshes the live channel (fixed channel `1 / 6 / 11` in GEM + cold reboot is still recommended).
@@ -146,6 +147,16 @@ python3 tools/test_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
 python3 tools/test_wcp_installer_offline.py --profiles all
 python3 tools/package_prerelease.py --profiles p0916,k0730_052prod,au57x_k3663,au57x_k1006_2 --version v1.1.0 --out dist/MHI2-Wireless-CarPlay-v1.1.0.zip
 ```
+
+### Requesting or Assisting with New Firmware Support (Declarative Profile Interface)
+
+Classic Tegra `MHI2_*` firmware support is decoupled into a single-directory declarative config (`profiles/<fw_id>/profile.json`), requiring zero edits to core C/ARM32 source or installer scripts. If your classic Tegra MHI2 firmware is not listed yet, **choose whichever option fits you best**:
+
+1. **Standard firmware request (no tooling needed)**: As before, simply post your vehicle model and full `Train` / `MU` version in **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** (no scripts or backup uploads required);
+2. **Tech-savvy owners (share a sanitized probe draft)**: Run `python3 tools/probe_firmware.py "$P0916_APPIMG" --id <fw_id> --out draft.json` against your own stock backup (optionally `--compare p0916 "$P0916_APPIMG"` as reference) and post the ~80% sanitized draft in **GitHub Discussions**—the author will verify the remaining points, build a test package, and credit you in the Release Notes;
+3. **Experienced developers (self-verified profile)**: You may also verify the remaining disassembly points against `profiles/_schema.json`, pass `test_wcp_profiles.py`, full target builds, Unicorn ARM32 strict-alignment tests (`test_*_arm.py`, `test_wcp_patch.py`, `test_wcp_installer_offline.py --profile <fw_id>`), and `package_prerelease.py --profile <fw_id>`, then share the `profiles/<fw_id>/` config in Discussions or open a PR for author review.
+
+> **Compliance rule**: Regardless of option, **never publicly upload OEM binaries, firmware dumps, local absolute paths, or personal data (MAC/SSID/passwords/VIN/pairing files)**.
 
 ---
 

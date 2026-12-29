@@ -63,6 +63,7 @@ flowchart LR
 
 - **`v1.1.0` 重点更新**：
   - **4 合 1 统一多固件自动路由安装器**：单包内置 `profiles/<fw_id>/profile.tsv`（`p0916`、`k0730_052prod`、`au57x_k3663`、`au57x_k1006_2`），按 `Train` 与三份原厂 ELF SHA-1 唯一命中路由，装机落盘 `/mnt/ota/mhi2_wcp/installed_profile.tsv` 并在 GEM `Status` 页只读显示 `Profile : <id>`；默认 `ACTION.txt=INSTALL`（首行自动运行完整只读 `CHECK`）。
+  - **声明式多固件适配接口与离线探测工具**：引入 `profiles/_schema.json` 与单目录 `profiles/<fw_id>/profile.json` 单一事实源（构建期由 `tools/wcp_profiles.py` 自动发现、校验并派生 `.h` / `.ld`），并开源 `tools/probe_firmware.py` 自动从原厂备份预填约 80% 偏移/指纹草稿；新增经典 MHI2 固件适配无需改动核心 C/ASM/安装器源码，仅需新增单目录 `profiles/<fw_id>/`，对既有固件零侵入，也便于社区按需协助适配。
   - **无线音频 `/info` 能力表收敛修复**：收敛 8 项 `audioFormats` 并对齐 `audioLatencies`（维持 `102/media=600000`），解决 iOS 15 / iOS 16 主屏点亮但未发起音频流建连、声音仅走手机外放的问题（媒体、导航、Siri/通话三路均已实车通过）。
   - **SIM 卡 / 4G 外网（`ecm0` / `mlan0` / `ppp0`）PF 防火墙共存**：重定向 `connectionmanager` 防火墙配置至 `/tmp/pf.*.conf` 并预生成含无线放行规则的 4 份配置，保留车机 SIM 车联网且不覆写无线规则。
   - **原厂裸 `Channel=0` 热点单次开机自愈**：当检测到 `uaputl.cfg` 裸写 `Channel=0` 且实时 SSID 未匹配时，以单次开机熔断切换 `Channel=0,1` 触发 20 MHz ACS（失败回退信道 6）并实时刷新信道（仍建议固定为 `1 / 6 / 11` 并冷重启 MMI）。
@@ -148,6 +149,16 @@ python3 tools/test_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
 python3 tools/test_wcp_installer_offline.py --profiles all
 python3 tools/package_prerelease.py --profiles p0916,k0730_052prod,au57x_k3663,au57x_k1006_2 --version v1.1.0 --out dist/MHI2-Wireless-CarPlay-v1.1.0.zip
 ```
+
+### 协助适配新固件（声明式 Profile 接口）
+
+本项目已将经典 Tegra `MHI2_*` 固件适配解耦为单目录声明式配置（`profiles/<fw_id>/profile.json`），无需改动核心 C / ARM32 源码或安装脚本。如需适配尚未收录的经典 Tegra MHI2 固件，**以下 3 种方式可按自身情况自行选择**：
+
+1. **普通车主（直接提适配需求）**：沿用既有方式，直接前往 **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** 留言车型与完整 `Train` / `MU` 版本号即可（无需运行任何脚本或上传备份文件）；
+2. **有动手能力的技术车友（运行脚本提供脱敏草稿）**：对自己的原厂固件备份运行 `python3 tools/probe_firmware.py "$P0916_APPIMG" --id <fw_id> --out draft.json`（可用 `--compare p0916 "$P0916_APPIMG"` 参考对照），将自动生成的约 80% 脱敏草稿发至 **GitHub Discussions**，由作者核验补齐剩余点位、构建测试包并在 Release Notes 致谢；
+3. **硬核开发者（自行补齐并验证）**：也可按 `profiles/_schema.json` 自行反汇编复核剩余少量点位、跑通 `test_wcp_profiles.py`、四件套构建、Unicorn ARM32 严格对齐回归（`test_*_arm.py`、`test_wcp_patch.py`、`test_wcp_installer_offline.py --profile <fw_id>`）与 `package_prerelease.py --profile <fw_id>` 五门禁，随后在 Discussions 分享或提交仅含 `profiles/<fw_id>/` 目录的 PR 供作者复核参考。
+
+> **安全与合规红线**：无论采用哪种方式，**严禁公开上传任何原厂二进制、固件镜像、本机绝对路径或个人隐私信息（MAC/SSID/密码/VIN/配对文件）**。
 
 ---
 
