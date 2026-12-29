@@ -1,0 +1,558 @@
+{
+  "schema_version": 1,
+  "id": "au57x_p3634",
+  "display_name": "Audi MHI2 EU/RoW AU57x P3634 (MU0910, CLU7_MMX2_AU_ER_G11_298PROD)",
+  "family": "clu7",
+  "c_macro": "WCP_PROFILE_AU57X_P3634",
+  "allowed_trains": [
+    "MHI2_ER_AU57x_P3634"
+  ],
+  "test_trains": {
+    "primary": "MHI2_ER_AU57x_P3634",
+    "alt": [],
+    "rejected": [
+      "MHI2_ER_AU57x_K3663",
+      "MHI2_CN_AU37x_P0916",
+      "MHI2_CN_AU37x_P1003",
+      "MHI2_CN_AUG22_K0730",
+      "MHI2_ER_AU37x_P5089"
+    ]
+  },
+  "airplay": {
+    "http_server_create_rva": "0x064f5c",
+    "rvas": {
+      "txt_set_return": "0x01dd90",
+      "events_create_ret": "0x021c94",
+      "screen_sec_ret": "0x023968",
+      "session_setup_ret": "0x02b778",
+      "delegate_open": "0x02d6c0",
+      "delegate_fin": "0x02acf4",
+      "delegate_handle": "0x02c380"
+    },
+    "struct_offsets": {},
+    "fingerprints": [
+      {
+        "rva": "0x064f5c",
+        "bytes": "f0452de90cd04de20140a0e100a0a0e1",
+        "name": "HTTPServerCreate"
+      },
+      {
+        "rva": "0x02c380",
+        "bytes": "f04f2de91c3002e3a1df4de2202002e3",
+        "name": "_AirPlayHTTPServer_handleRequest (slots[9])"
+      },
+      {
+        "rva": "0x063004",
+        "bytes": "f0412de9986002e30140a0e10050a0e1",
+        "name": "HTTPMessageReadMessage"
+      },
+      {
+        "rva": "0x075da0",
+        "bytes": "f0412de90260a0e1002092e50050a0e1",
+        "name": "SocketWriteData"
+      },
+      {
+        "rva": "0x0645dc",
+        "bytes": "f04f2de9c0b090e514d04de2f0319fe5",
+        "name": "HTTPConnectionSendResponse"
+      },
+      {
+        "rva": "0x02acf4",
+        "bytes": "f0402de9084090e59c519fe514d04de2",
+        "name": "_AirPlayHTTPServer_finalize (slots[7])"
+      },
+      {
+        "rva": "0x023b58",
+        "bytes": "f04f2de9028b2ded008050e243df4de2",
+        "name": "AirPlayReceiverSessionSetup"
+      },
+      {
+        "rva": "0x0233c0",
+        "bytes": "f04f2de9028b2ded006050e244d04de2",
+        "name": "AirPlayReceiverSessionTearDown"
+      },
+      {
+        "rva": "0x023890",
+        "bytes": "f04f2de90370d0e744d04de294529fe5",
+        "name": "internal (_ScreenSetup)"
+      },
+      {
+        "rva": "0x021c00",
+        "bytes": "f04f2de9028b2dedb8699fe5b8499fe5",
+        "name": "AirPlayReceiverSessionStart"
+      },
+      {
+        "rva": "0x062e08",
+        "bytes": "30402de90cd04de20040a0e104008de2",
+        "name": "HTTPClientCreateWithSocket"
+      },
+      {
+        "rva": "0x026de8",
+        "bytes": "30402de9e431d0e50cd04de20040a0e1",
+        "name": "AirPlayReceiverSessionScreen_SetSecurityInfo"
+      },
+      {
+        "rva": "0x0273e0",
+        "bytes": "f04f2de9f4d04de20050a0e10100a0e1",
+        "name": "AirPlayReceiverSessionScreen_ProcessFrames"
+      },
+      {
+        "rva": "0x022aac",
+        "bytes": "f04f2de9ec149fe584d04de2e8649fe5",
+        "name": "internal"
+      },
+      {
+        "rva": "0x02040c",
+        "bytes": "f04f2de90040a0e15fde4de2dc329fe5",
+        "name": "AirPlayReceiverSessionWriteAudio"
+      },
+      {
+        "rva": "0x076744",
+        "bytes": "f04f2de94bdf4de20360a0e10040a0e1",
+        "name": "SocketRecvFrom"
+      },
+      {
+        "rva": "0x0765c4",
+        "bytes": "f84f2de9006050e20190a0e128a09de5",
+        "name": "NetSocket_ReadInternal"
+      },
+      {
+        "rva": "0x062788",
+        "bytes": "1c3090e5f0402de9000053e394639fe5",
+        "name": "internal"
+      },
+      {
+        "rva": "0x02d804",
+        "bytes": "0c309fe50c209fe503308fe0020093e7",
+        "name": "AirTunesServer_StopAllConnections"
+      },
+      {
+        "rva": "0x01eb94",
+        "bytes": "f04f2de964419fe564719fe504d04de2",
+        "name": "AirPlayReceiverServerControl"
+      },
+      {
+        "rva": "0x01cdf4",
+        "bytes": "04402de50140a0e110c080e20f00b4e8",
+        "name": "AirPlayReceiverServerSetDelegate"
+      },
+      {
+        "rva": "0x064ccc",
+        "bytes": "70402de9005051e20040a0e10700000a",
+        "name": "HTTPServerSetDispatchQueue"
+      },
+      {
+        "rva": "0x01d930",
+        "bytes": "68009fe500c0a0e364209fe50c10a0e1",
+        "name": "AirPlayGetFeatures"
+      }
+    ]
+  },
+  "dio_manager": {
+    "new_mgr_ret": "0x16d790",
+    "mgr_size": "0x360",
+    "iface_ret": "0x158cb8",
+    "fill_dims_addr": "0x164b80",
+    "restart_mdnsd_addr": "0x156520",
+    "start_airplay_addr": "0x156768",
+    "dims_offset": "0x2c0",
+    "si_init_sharedptr_ret": "0x162978",
+    "ap_proxy_ctor_addr": "0x123288",
+    "ap_proxy_notify_addr": "0x1231e8",
+    "ap_proxy_dtor_addr": "0x123218",
+    "pps_proxy_off": "0x150",
+    "pps_proxy_stop_addr": "0x12c4d4",
+    "pps_proxy_start_addr": "0x12c4f4",
+    "dsi_carplay_off": "0x228",
+    "nightmode_off": "0xed",
+    "si_notify_direct_cb": true,
+    "si_launcher_off": "0x294",
+    "si_state_cb_off": "0x298",
+    "si_state_delta_off": "0x29c",
+    "si_state_cb_addr": "0x161edc"
+  },
+  "connectionmanager": {
+    "size": 755110,
+    "sha1": "94726e751a92ca7d1fc4c3d0ade4210d7e6b7ddb",
+    "sha256": "1ccf76bd9ce45bf8f57019c5ecd4b24c160ff6373b88a9d58ca2afc4e141397e",
+    "rx_file_size": "0xb4a64",
+    "count_func": "0x133410",
+    "count_caller": "0x16ed84",
+    "patches": {
+      "0x162ae0": [
+        "0xe12fff33",
+        "0xe1a00000"
+      ],
+      "0x133410": [
+        "0xe59030cc",
+        "0xe12fff1e"
+      ]
+    },
+    "pf_path_patches": [
+      {
+        "offset": "0xaa4ba",
+        "orig": "/etc/pf.conf",
+        "new": "/tmp/pf.conf"
+      },
+      {
+        "offset": "0xab10e",
+        "orig": "/etc/pf.mlan0.conf",
+        "new": "/tmp/pf.mlan0.conf"
+      },
+      {
+        "offset": "0xabf4e",
+        "orig": "/etc/pf.ppp0.conf",
+        "new": "/tmp/pf.ppp0.conf"
+      },
+      {
+        "offset": "0xabfb2",
+        "orig": "/etc/pf.ecm0.conf",
+        "new": "/tmp/pf.ecm0.conf"
+      }
+    ],
+    "proven_words": {
+      "0x162acc": "0xe59d0024",
+      "0x162ad0": "0xe59d1034",
+      "0x162ad4": "0xe3a02001",
+      "0x162ad8": "0xe5903000",
+      "0x162adc": "0xe593303c",
+      "0x162ae0": "0xe12fff33",
+      "0x162ae4": "0xe59d0034",
+      "0x162ae8": "0xebfeb2c5",
+      "0x133410": "0xe59030cc",
+      "0x133414": "0xe59f2068",
+      "0x133418": "0xe3530000",
+      "0x13341c": "0xe92d4010",
+      "0x133428": "0x08bd8010",
+      "0x16ed80": "0xe596015c",
+      "0x16ed84": "0xebff11a1",
+      "0x16ed88": "0xe1a00006"
+    }
+  },
+  "smartphone_integrator": {
+    "sha1": "38b9762171a6f37091992e79c11678a66f26c0dd",
+    "sha256": "00781fa3350d3e0a54ff0b22c671b182c0c8f6c1c815a27c8c9595098548ee88",
+    "layout": {
+      "table_va": "0x1d0000",
+      "code_va": "0x1d1000",
+      "state_va": "0x1d8000"
+    },
+    "write_plt": "0x11516c",
+    "exit_plt": "0x1154e4",
+    "offsets": {
+      "ctrl_dsi_impl_off": "0xb04",
+      "dp_active_app_off": "0x480",
+      "dp_active_dev_off": "0x490",
+      "dp_internal_restart_off": "0x4dc",
+      "ctrl_active_dev_off": "0x598",
+      "ctrl_internal_restart_off": "0x5e4"
+    },
+    "flags": {
+      "clear_restart_on_remove": true,
+      "hook_variant_clu7": true,
+      "prepare_dp_reg_r5": null,
+      "watcher_use_osal_thread": false
+    },
+    "sites": [
+      {
+        "va": "0x161030",
+        "symbol": "p0916_si_main_hook",
+        "link": true
+      },
+      {
+        "va": "0x189fa8",
+        "symbol": "p0916_si_proc_start_hook",
+        "link": true
+      },
+      {
+        "va": "0x1672d8",
+        "symbol": "p0916_si_port_check_hook",
+        "link": false
+      },
+      {
+        "va": "0x17e55c",
+        "symbol": "p0916_si_prepare_hook",
+        "link": false
+      },
+      {
+        "va": "0x17e134",
+        "symbol": "p0916_si_cleanup_hook",
+        "link": false
+      },
+      {
+        "va": "0x185e2c",
+        "symbol": "p0916_si_connect_same_hook",
+        "link": false
+      },
+      {
+        "va": "0x17aa64",
+        "symbol": "p0916_si_insert_present_hook",
+        "link": true
+      },
+      {
+        "va": "0x167a10",
+        "symbol": "p0916_si_remove_present_hook",
+        "link": false
+      },
+      {
+        "va": "0x17f034",
+        "symbol": "p0916_si_disconnect_hook",
+        "link": true
+      },
+      {
+        "va": "0x18186c",
+        "symbol": "p0916_si_connect_hook",
+        "link": true
+      },
+      {
+        "va": "0x162a30",
+        "symbol": "p0916_si_restart_has_flag_hook",
+        "link": true
+      }
+    ],
+    "required_plt": {
+      "0x114b48": "_ZN4osal10ProcessTNG5startEv",
+      "0x114c20": "usleep",
+      "0x114c2c": "memcpy",
+      "0x114ce0": "_ZN4util14UnicodeString8D1Ev",
+      "0x114e00": "malloc",
+      "0x114e78": "dlsym",
+      "0x114f8c": "read",
+      "0x115100": "_ZN8servmngt4initEiPPKc",
+      "0x11516c": "write",
+      "0x1151f0": "close",
+      "0x115358": "unlink",
+      "0x115388": "memset",
+      "0x1154e4": "exit",
+      "0x11558c": "open64",
+      "0x1155a4": "_ZN4util14UnicodeString8C1EPKcNS_20UnicodeString_common8EncodingEjbPj",
+      "0x1155f8": "free",
+      "0x1156a0": "dlopen"
+    },
+    "ld_symbols": {
+      "p0916_si_servmngt_init": "0x115100",
+      "p0916_si_proc_start_stock": "0x114b48",
+      "p0916_si_port_check_resume": "0x1672dc",
+      "p0916_si_prepare_stock": "0x17e610",
+      "p0916_si_prepare_fast": "0x17e588",
+      "p0916_si_cleanup_stock": "0x17e2a4",
+      "p0916_si_cleanup_fast": "0x17e358",
+      "p0916_si_connect_same_resume": "0x185e30",
+      "p0916_si_connect_same_exit": "0x185d40",
+      "p0916_si_remove_present_resume": "0x167a14",
+      "p0916_si_ao_enqueue": "0x140f10",
+      "p0916_si_ao_event_vptr3": "0x13fd68",
+      "p0916_si_insert_present_device": "0x16d0d8",
+      "p0916_si_remove_present_device": "0x167a10",
+      "p0916_si_update_discovered": "0x181e38",
+      "p0916_si_connect": "0x164414",
+      "p0916_si_on_device_removed": "0x1631d8",
+      "p0916_si_disconnect_stock": "0x162bac",
+      "p0916_si_controller_instance_ptr": "0x1c3108",
+      "p0916_si_listener_array": "0x1c1678",
+      "p0916_si_ao_reg_array": "0x1c29c4",
+      "p0916_si_usleep": "0x114c20",
+      "p0916_si_memcpy": "0x114c2c",
+      "p0916_si_ustr8_dtor": "0x114ce0",
+      "p0916_si_malloc": "0x114e00",
+      "p0916_si_dlsym": "0x114e78",
+      "p0916_si_read": "0x114f8c",
+      "p0916_si_write": "0x11516c",
+      "p0916_si_close": "0x1151f0",
+      "p0916_si_unlink": "0x115358",
+      "p0916_si_memset": "0x115388",
+      "p0916_si_open64": "0x11558c",
+      "p0916_si_ustr8_ctor": "0x1155a4",
+      "p0916_si_free": "0x1155f8",
+      "p0916_si_dlopen": "0x1156a0"
+    },
+    "proven_words": {
+      "0x161030": "0xebfed032",
+      "0x189fa8": "0xebfe2ae6",
+      "0x1672d8": "0xe3510000",
+      "0x17e55c": "0xea00002b",
+      "0x17e588": "0xe1a00006",
+      "0x17e610": "0xe59f3230",
+      "0x17e134": "0xea00005a",
+      "0x17e2a4": "0xe59f3208",
+      "0x17e358": "0xe1a00006",
+      "0x17e35c": "0xe3a01001",
+      "0x17e360": "0xebfffcf6",
+      "0x17aa64": "0xebffc99b",
+      "0x16d0d8": "0xe92d47f0",
+      "0x167a10": "0xe59021d0",
+      "0x167a14": "0xe92d41f0",
+      "0x17f034": "0xebff8edc",
+      "0x162bac": "0xe92d4010",
+      "0x18186c": "0xebff8ae8",
+      "0x164414": "0xe92d41f0",
+      "0x185be8": "0xe92d47f0",
+      "0x185e2c": "0xe5963060",
+      "0x185e30": "0xe28d5010",
+      "0x185d40": "0xe28ddc01",
+      "0x162a28": "0xe92d4010",
+      "0x162a2c": "0xe3a03001",
+      "0x162a30": "0xe5c035e4",
+      "0x162a34": "0xe1a04000",
+      "0x1631d8": "0xe92d4070",
+      "0x181e38": "0xe92d4ff0",
+      "0x181994": "0xe92d4ff0",
+      "0x140f10": "0xe92d4070",
+      "0x13fd68": "0xe3a00000"
+    },
+    "test_meta": {
+      "stock_getpid_helper": null,
+      "trace_ptr_va": null,
+      "restart_fn": "0x162a28",
+      "restart_resume_stop": "0x162a34"
+    }
+  },
+  "btstack": {
+    "sha1": "1c0fdc38aa35e00474156a8ba75a428593d52e1d",
+    "sha256": "bad1894406451ba01e041707995e4238aaf22b05b0f6aebd3a086251a3592b3f",
+    "layout": {
+      "table_va": "0x510000",
+      "code_va": "0x511000",
+      "state_va": "0x520000"
+    },
+    "start_site": "0x11efac",
+    "start_resume": "0x11efb0",
+    "stop_sites": [
+      "0x11e128",
+      "0x12a260"
+    ],
+    "stock_shutdown": "0x27f1f4",
+    "eir_site": "0x12c928",
+    "eir_buf_off": "0x31c",
+    "eir_len_off": "0x40c",
+    "use_p0916_audit": false,
+    "stock_plt": {
+      "0x117abc": "open64",
+      "0x1172c4": "read",
+      "0x117594": "close"
+    },
+    "trace_write_plt": "0x1174ec",
+    "discovery_unlink_plt": "0x1177b0",
+    "auth_resp_plt": {
+      "0x116f70": "usleep",
+      "0x117144": "malloc",
+      "0x117b4c": "free",
+      "0x1174e0": "pthread_create",
+      "0x117d50": "pthread_join"
+    },
+    "bluesdk_table": {
+      "rf_register": "0x27c054",
+      "rf_deregister": "0x27bff0",
+      "rf_accept": "0x27b978",
+      "sdp_add_record": "0x20adbc",
+      "sdp_remove_record": "0x20ad3c"
+    },
+    "ld_symbols": {
+      "p0916_stock_start_resume": "0x11efb0",
+      "p0916_stock_shutdown": "0x27f1f4",
+      "p0916_open64": "0x117abc",
+      "p0916_read": "0x1172c4",
+      "p0916_close": "0x117594",
+      "p0916_write": "0x1174ec",
+      "p0916_unlink": "0x1177b0",
+      "p0916_usleep": "0x116f70",
+      "p0916_malloc": "0x117144",
+      "p0916_free": "0x117b4c",
+      "p0916_pthread_create": "0x1174e0",
+      "p0916_pthread_join": "0x117d50",
+      "p0916_rf_credit": "0x27b798",
+      "p0916_rf_send": "0x27b834",
+      "p0916_rf_max_payload": "0x27b6b0",
+      "p0916_rf_disconnect": "0x27ba34",
+      "p0916_me_force_disconnect_link": "0x1e0dc4",
+      "p0916_cmgr_register_handler": "0x247bc4",
+      "p0916_cmgr_deregister_handler": "0x247898",
+      "p0916_cmgr_create_data_link": "0x247b7c",
+      "p0916_cmgr_remove_data_link": "0x2477b0",
+      "p0916_cmgr_get_remote_device": "0x246cc0",
+      "p0916_me_find_device": "0x1de48c",
+      "p0916_sdp_query": "0x1d4798",
+      "p0916_rf_open_client_channel": "0x27bb00",
+      "p0916_eir_refresh": "0x1df040",
+      "p0916_me_read_local_bd_addr": "0x1df240",
+      "p0916_os_lock_stack": "0x27e55c",
+      "p0916_os_unlock_stack": "0x27e4d0",
+      "p0916_bt_global": "0x2da464",
+      "p0916_evm_cancel_timer": "0x1e8754",
+      "p0916_evm_schedule_task": "0x1e886c",
+      "p0916_evm_start_timer": "0x1e8a88",
+      "p0916_stock_eir_resume": "0x12c92c"
+    },
+    "eir_words": {
+      "0x12c910": "0xe2867fc7",
+      "0x12c914": "0xe3a010f0",
+      "0x12c918": "0xe1a00007",
+      "0x12c91c": "0xeb02d482",
+      "0x12c920": "0xe1a01007",
+      "0x12c924": "0xe1a02000",
+      "0x12c928": "0xe5c6040c",
+      "0x12c92c": "0xe3a00000",
+      "0x12c930": "0xeb02d0a8",
+      "0x1df040": "0xe92d4010"
+    },
+    "proven_words": {
+      "0x27c054": "0xe92d4070",
+      "0x27bff0": "0xe92d4070",
+      "0x27b978": "0xe92d4070",
+      "0x20adbc": "0xe92d41f0",
+      "0x20ad3c": "0xe92d4070",
+      "0x27b6b0": "0xe92d4070",
+      "0x27b798": "0xe92d4070",
+      "0x27b834": "0xe92d41f0",
+      "0x27ba34": "0xe92d4070",
+      "0x27bb00": "0xe92d47f0",
+      "0x247bc4": "0xe92d47f0",
+      "0x247898": "0xe92d4070",
+      "0x247b7c": "0xe3510000",
+      "0x2477b0": "0xe92d4070",
+      "0x246cc0": "0xe92d4010",
+      "0x1e0dc4": "0xe92d47f0",
+      "0x1de48c": "0xe92d45f0",
+      "0x1d4798": "0xe92d4070",
+      "0x1df040": "0xe92d4010",
+      "0x1df240": "0xe92d4070",
+      "0x1e8344": "0xe92d4ff0",
+      "0x1e8754": "0xe92d4070",
+      "0x1e886c": "0xe92d41f0",
+      "0x1e8a88": "0xe92d41f0",
+      "0x27e55c": "0xe92d4010",
+      "0x27e4d0": "0xe92d4010"
+    }
+  },
+  "artifacts": {
+    "candidate_relpaths": {
+      "btstack": "au57x_p3634/btstack.patched",
+      "smartphone_integrator": "au57x_p3634/smartphone_integrator.patched",
+      "connectionmanager": "au57x_p3634/connectionmanager.patched"
+    },
+    "candidate_sha1": {
+      "btstack": "95eca0979d049e5e3934dbaf8fa681c82feb2451",
+      "smartphone_integrator": "5ac921f91f087ada7d7ed60dcb92e868bca0e28c",
+      "connectionmanager": "3328f553a6cdb4fcb25de0db81b29a1b919bd263"
+    },
+    "binary_sha1": {
+      "payload/btstack.wcpatch": "f1ebe12f59a36f318a0730e56a5d8d437f2b04a6",
+      "payload/smartphone_integrator.wcpatch": "26c0845b07f08121b0044e23630301adee2b091e",
+      "payload/connectionmanager.wcpatch": "bf6ffe67a7a300c574067c6c830788286641e2fb",
+      "payload/libp0916_wcp_hook.so": "bca3910daa036f1ce4cf98da023242e576248ee5"
+    }
+  },
+  "package": {
+    "version": "au57x-p3634-test1",
+    "zip_dt": [
+      2026,
+      12,
+      29,
+      0,
+      0,
+      0
+    ],
+    "readme": "profiles/au57x_p3634/README.txt",
+    "stock_dir_rel": "local/au57x_p3634/stock"
+  }
+}
