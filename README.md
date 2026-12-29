@@ -22,20 +22,22 @@
 >
 > - **完整技术实现与使用手册**：👉 **[点击查看中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)**（[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN) · [安装与原厂还原](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Installation-and-Uninstall) · [GEM 绿菜单](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/GEM-Control-Menu) · [第三方 VC 扩展钩子](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Third-Party-VC-Hooks) · [常见问题 FAQ](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/FAQ)）。
 > - **本版统一安装包（`MHI2-Wireless-CarPlay-v1.1.0.zip`）正式支持 4 套经实车验证的固件**：国行 **`MHI2_CN_AU37x_P0916` / `P1003`（MU0916）**、国行 **`MHI2_CN_AUG22_K0730`（MU0729 / `052PROD`）**、欧版 **`MHI2_ER_AU57x_K3663` / `K3663_1`（MU1425）** 与国行 **`MHI2_CN_AU57x_K1006_2`（MU1005）**。安装器在车机端按 `CachedTrain.txt` 与三份原厂核心程序 SHA-1 自动唯一路由，严格遵循**零原厂二进制分发**原则，默认 `ACTION.txt=INSTALL`（内置完整只读预检 `CHECK` 硬锁）。
-> - **后续版本规划**：欧版 `MHI2_ER_AUG22_K3344 / K3346`（MU1438）目前保留独立实验测试包（`aug22-mu1438-test1`），待社区首车实测回传后合入后续正式版。仓库已提供声明式 **`profiles/`** 接口与 **`tools/probe_firmware.py`** 离线预检脚本，欢迎社区开发者 Fork 或提交 PR 共同适配更多经典 Tegra MHI2 固件！
+> - **社区实验测试包（Field-Test Pre-releases）**：欧版 **`MHI2_ER_AUG22_K3344 / K3346`（MU1438）**（[`aug22-mu1438-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/aug22-mu1438-test1)）、欧版/RoW **`MHI2_ER_AU57x_P3634`（MU0910）**（[`au57x-p3634-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au57x-p3634-test1)）与欧版/RoW **`MHI2_ER_AU43x_P5098`（MU1339，TT 8S）**（[`au43x-p5098-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au43x-p5098-test1)）当前以独立测试包发布（默认 `ACTION.txt=CHECK` 只读预检），待社区首车实测回传后合入后续正式版。仓库已提供声明式 **`profiles/`** 接口与 **`tools/probe_firmware.py`** 离线预检脚本，欢迎社区开发者 Fork 或提交 PR 共同适配更多经典 Tegra MHI2 固件！
 > - **其他固件适配与社区交流**：如需其他经典 Tegra `MHI2_*` 固件适配、参与测试或日常交流，欢迎前往 **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** 留言车型与完整 `Train` / `MU` 版本号（暂无需公开上传任何备份文件）；Bug 反馈请提交至 [Issues](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues)。
 
 ---
 
-## 一、支持固件与 `v1.1.0` 下载对照表
+## 一、支持固件与 Release 下载对照表
 
-| 固件 Train（MU） | 车型平台 | 当前状态 | `v1.1.0` 统一安装包 |
+| 固件 Train（MU） | 车型平台 | 当前状态 | 安装包 / Release 入口 |
 | :--- | :--- | :--- | :--- |
-| **`MHI2_CN_AU37x_P0916`**（MU0916）<br>同源白名单 **`MHI2_CN_AU37x_P1003`**（MU0916） | 国行 A3 / S3 / RS3（8V） | ✅ **正式支持（实车全线验收）** | <br>`MHI2-Wireless-CarPlay-v1.1.0.zip`<br>（4 合 1 自动精准路由） |
+| **`MHI2_CN_AU37x_P0916`**（MU0916）<br>同源白名单 **`MHI2_CN_AU37x_P1003`**（MU0916） | 国行 A3 / S3 / RS3（8V） | ✅ **正式支持（实车全线验收）** | [`v1.1.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.1.0) · `MHI2-Wireless-CarPlay-v1.1.0.zip`<br>（4 合 1 自动精准路由） |
 | **`MHI2_CN_AUG22_K0730`**（MU0729 / `052PROD`） | 国行 B9 A4L / A5 / Q5、4M Q7（经典 MHI2） | ✅ **正式支持（实车验证；不含 `053PROD`）** | 同上（单包自动匹配 `k0730_052prod`） |
-| **`MHI2_ER_AU57x_K3663` / `K3663_1`**（MU1425，HW 50 & 70） | 欧版 C7 A6 / A7 | ✅ **正式支持（实车验证）** | 同上（单包自动匹配 `au57x_k3663`） |
+| **`MHI2_ER_AU57x_K3663` / `K3663_1`**（MU1425，HW 50 & 70） | 欧版 C7.5 A6 / A7 | ✅ **正式支持（实车验证）** | 同上（单包自动匹配 `au57x_k3663`） |
 | **`MHI2_CN_AU57x_K1006_2`**（MU1005，HW 50 & 70） | 国行 C7.5 A6L / A7 | ✅ **正式支持（双车友实车验证转正）** | 同上（单包自动匹配 `au57x_k1006_2`） |
-| **`MHI2_ER_AUG22_K3344 / K3346`**（MU1438） | 欧版 B9 A4 / A5 / Q5 / Q7 | 🧪 实验测试中（见 `aug22-mu1438-test1` Pre-release，待首车回传） | — |
+| **`MHI2_ER_AUG22_K3344 / K3346`**（MU1438，HW 50 & 70） | 欧版 B9 A4 / A5 / Q5 / Q7 | 🧪 **实验测试中**（待首车实测回传） | [前往测试包 Release (`aug22-mu1438-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/aug22-mu1438-test1) |
+| **`MHI2_ER_AU57x_P3634`**（MU0910，HW 50 & 70） | 欧版/RoW C7.5 A6 / A7 | 🧪 **实验测试中**（已同步 `v1.1.0` 修复，待首车回传） | [前往测试包 Release (`au57x-p3634-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au57x-p3634-test1) |
+| **`MHI2_ER_AU43x_P5098`**（MU1339，HW 50 & 70） | 欧版/RoW TT（8S，虚拟座舱主屏） | 🧪 **实验测试中**（已同步 `v1.1.0` 修复，待首车回传） | [前往测试包 Release (`au43x-p5098-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au43x-p5098-test1) |
 | 其他经典 Tegra `MHI2_*` 固件 | 经典 Harman MHI2（需带原厂 Wi‑Fi 热点与有线 CarPlay） | 💬 欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 登记车型与 `Train` 申请适配 | — |
 | 高通 `MHI2Q_*`、`MHIG_*`、`MST2_*`、`MH2P_*` | 非经典 Tegra MHI2 平台 | ❌ **不支持（架构不同）** | — |
 

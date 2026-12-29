@@ -22,20 +22,22 @@ This project implements **native wireless Apple CarPlay** on classic Audi **Harm
 >
 > - **Full Technical Wiki & Guides**: 👉 **[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** ([中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki) · [Install & Restore](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Installation-and-Uninstall-EN) · [GEM Menu](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/GEM-Control-Menu-EN) · [Third-Party VC Hooks](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Third-Party-VC-Hooks-EN) · [FAQ](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/FAQ-EN)).
 > - **Officially Supported in `v1.1.0` (`MHI2-Wireless-CarPlay-v1.1.0.zip`)**: CN **`MHI2_CN_AU37x_P0916` / `P1003` (MU0916)**, CN **`MHI2_CN_AUG22_K0730` (MU0729 / `052PROD`)**, EU **`MHI2_ER_AU57x_K3663` / `K3663_1` (MU1425)**, and CN **`MHI2_CN_AU57x_K1006_2` (MU1005)**. The installer uniquely routes against `CachedTrain.txt` and all three stock ELF SHA-1 hashes, distributes **zero OEM binaries**, and defaults to `ACTION.txt=INSTALL` (with a mandatory read-only pre-flight `CHECK` built in).
-> - **Roadmap**: EU `MHI2_ER_AUG22_K3344 / K3346` (MU1438) remains in experimental testing (`aug22-mu1438-test1`) awaiting first field-test logs. The repo now includes declarative **`profiles/`** and **`tools/probe_firmware.py`** to make community firmware PRs clean and non-invasive!
+> - **Experimental Field-Test Builds (Pre-releases)**: Standalone test builds (defaulting to read-only `ACTION.txt=CHECK`) are available for EU **`MHI2_ER_AUG22_K3344 / K3346` (MU1438)** ([`aug22-mu1438-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/aug22-mu1438-test1)), EU/RoW **`MHI2_ER_AU57x_P3634` (MU0910)** ([`au57x-p3634-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au57x-p3634-test1)), and EU/RoW **`MHI2_ER_AU43x_P5098` (MU1339, TT 8S)** ([`au43x-p5098-test1`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au43x-p5098-test1)), awaiting first field logs before joining an official release. The repo now includes declarative **`profiles/`** and **`tools/probe_firmware.py`** to make community firmware PRs clean and non-invasive!
 > - **Firmware Requests & Community Discussions**: Need support for another classic Tegra `MHI2_*` firmware (with factory Wi‑Fi AP and wired CarPlay), want to join testing, or have general questions? Post your vehicle model and full `Train` / `MU` version in **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** (no backup files needed upfront). Please use [Issues](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues) for bug reports.
 
 ---
 
-## 1. Supported Firmwares & `v1.1.0` Download
+## 1. Supported Firmwares & Release Downloads
 
-| Firmware Train (MU) | Vehicle Platform | Status | `v1.1.0` Unified Package |
+| Firmware Train (MU) | Vehicle Platform | Status | Package / Release |
 | :--- | :--- | :--- | :--- |
-| **`MHI2_CN_AU37x_P0916`** (MU0916)<br>Sibling **`MHI2_CN_AU37x_P1003`** (MU0916) | CN A3 / S3 / RS3 (8V) | ✅ **Officially Supported (Real-Vehicle Verified)** | `MHI2-Wireless-CarPlay-v1.1.0.zip`<br>(4-in-1 auto-routing) |
+| **`MHI2_CN_AU37x_P0916`** (MU0916)<br>Sibling **`MHI2_CN_AU37x_P1003`** (MU0916) | CN A3 / S3 / RS3 (8V) | ✅ **Officially Supported (Real-Vehicle Verified)** | [`v1.1.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.1.0) · `MHI2-Wireless-CarPlay-v1.1.0.zip`<br>(4-in-1 auto-routing) |
 | **`MHI2_CN_AUG22_K0730`** (MU0729 / `052PROD`) | CN B9 A4L / A5 / Q5, 4M Q7 (Classic MHI2) | ✅ **Officially Supported (Real-Vehicle Verified; excludes `053PROD`)** | Same (auto-matches `k0730_052prod`) |
-| **`MHI2_ER_AU57x_K3663` / `K3663_1`** (MU1425, HW 50 & 70) | EU C7 A6 / A7 | ✅ **Officially Supported (Real-Vehicle Verified)** | Same (auto-matches `au57x_k3663`) |
+| **`MHI2_ER_AU57x_K3663` / `K3663_1`** (MU1425, HW 50 & 70) | EU C7.5 A6 / A7 | ✅ **Officially Supported (Real-Vehicle Verified)** | Same (auto-matches `au57x_k3663`) |
 | **`MHI2_CN_AU57x_K1006_2`** (MU1005, HW 50 & 70) | CN C7.5 A6L / A7 | ✅ **Officially Supported (Dual Real-Vehicle Verified)** | Same (auto-matches `au57x_k1006_2`) |
-| **`MHI2_ER_AUG22_K3344 / K3346`** (MU1438) | EU B9 A4 / A5 / Q5 / Q7 | 🧪 Experimental test build (`aug22-mu1438-test1`; awaiting field logs) | — |
+| **`MHI2_ER_AUG22_K3344 / K3346`** (MU1438, HW 50 & 70) | EU B9 A4 / A5 / Q5 / Q7 | 🧪 **Experimental Testing** (awaiting first field logs) | [Release Page (`aug22-mu1438-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/aug22-mu1438-test1) |
+| **`MHI2_ER_AU57x_P3634`** (MU0910, HW 50 & 70) | EU/RoW C7.5 A6 / A7 | 🧪 **Experimental Testing** (aligned with `v1.1.0`, awaiting field logs) | [Release Page (`au57x-p3634-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au57x-p3634-test1) |
+| **`MHI2_ER_AU43x_P5098`** (MU1339, HW 50 & 70) | EU/RoW TT (8S, Virtual Cockpit main display) | 🧪 **Experimental Testing** (aligned with `v1.1.0`, awaiting field logs) | [Release Page (`au43x-p5098-test1`)](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/au43x-p5098-test1) |
 | Other classic Tegra `MHI2_*` firmwares | Classic Harman MHI2 (with factory Wi‑Fi AP & wired CarPlay) | 💬 Request adaptation or join testing in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) | — |
 | Qualcomm `MHI2Q_*`, `MHIG_*`, `MST2_*`, `MH2P_*` | Non-Tegra MHI2 Platforms | ❌ **Not Supported (Different Architecture)** | — |
 
