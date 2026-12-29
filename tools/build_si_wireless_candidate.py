@@ -14,7 +14,7 @@ from build_wcp_hook_so import ZIG_DEFAULT
 from p0916_arm_calls import Exec
 from p0916_arm_view import load_view
 from p0916_dio_si_audit import EXPECTED_SI_SHA, SI_PROVEN_WORDS
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from wcp_profiles import ALL_PROFILES, resolve_profile, write_generated_profile
 
 PAGE = 0x1000
 SI_TABLE_VA = 0x1d0000
@@ -62,16 +62,21 @@ REQUIRED_SI_PLT = {
 def compile_si_payload(zig: str, destination: Path, *, profile: str = 'p0916') -> Path:
     prof = resolve_profile(profile)
     src = Path(__file__).resolve().parent.parent / 'native'
-    subprocess.run([
-        zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
-        '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
-        '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
-        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-D{prof.c_macro}=1',
-        f'-Wl,-T,{src / prof.si.ld_relpath}',
-        '-Wl,-e,p0916_si_main_hook', '-Wl,--no-undefined',
-        str(src / 'si_wireless_graft.c'), str(src / 'si_wireless_hooks.S'),
-        '-o', str(destination),
-    ], check=True)
+    with tempfile.TemporaryDirectory() as gen_td:
+        gen_dir = Path(gen_td)
+        _hdr, _bt_ld, si_ld = write_generated_profile(prof, gen_dir)
+        subprocess.run([
+            zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
+            '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
+            '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
+            '-nostdlib', '-Wall', '-Wextra', '-Werror',
+            '-DWCP_USE_GENERATED_PROFILE=1', f'-D{prof.c_macro}=1',
+            '-I', str(gen_dir), '-I', str(src),
+            f'-Wl,-T,{si_ld}',
+            '-Wl,-e,p0916_si_main_hook', '-Wl,--no-undefined',
+            str(src / 'si_wireless_graft.c'), str(src / 'si_wireless_hooks.S'),
+            '-o', str(destination),
+        ], check=True)
     return destination
 
 

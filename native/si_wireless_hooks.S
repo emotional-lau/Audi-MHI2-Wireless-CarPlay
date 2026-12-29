@@ -1,5 +1,13 @@
 #include "profiles/wcp_profile.h"
 
+#ifndef WCP_SI_PREPARE_DP_REG_R5
+#define WCP_SI_PREPARE_DP_REG_R5 WCP_SI_HOOK_VARIANT_CLU7
+#endif
+
+#ifndef WCP_SI_DP_PRESENT_COUNT_OFF
+#define WCP_SI_DP_PRESENT_COUNT_OFF 0x1d0
+#endif
+
 .syntax unified
 .arm
 .text
@@ -55,10 +63,10 @@ p0916_si_port_check_hook:
 .global p0916_si_prepare_hook
 .type p0916_si_prepare_hook, %function
 p0916_si_prepare_hook:
-#if WCP_SI_HOOK_VARIANT_CLU7
+#if WCP_SI_PREPARE_DP_REG_R5
     ldr r12, [r5, #WCP_SI_DP_ACTIVE_DEV_OFF]
 #else
-    ldr r12, [r6, #0x498]
+    ldr r12, [r6, #WCP_SI_DP_ACTIVE_DEV_OFF]
 #endif
     cmp r12, #P0916_WCP_VIRT_DEV_ID
     beq 1f
@@ -77,10 +85,10 @@ p0916_si_prepare_hook:
 .global p0916_si_cleanup_hook
 .type p0916_si_cleanup_hook, %function
 p0916_si_cleanup_hook:
-#if WCP_SI_HOOK_VARIANT_CLU7
+#if WCP_SI_PREPARE_DP_REG_R5
     ldr r12, [r5, #WCP_SI_DP_ACTIVE_DEV_OFF]
 #else
-    ldr r12, [r6, #0x498]
+    ldr r12, [r6, #WCP_SI_DP_ACTIVE_DEV_OFF]
 #endif
     cmp r12, #P0916_WCP_VIRT_DEV_ID
     beq 1f
@@ -161,7 +169,7 @@ p0916_si_remove_present_hook:
     push {r0-r3, r12, lr}
     bl p0916_si_on_remove_present
     pop {r0-r3, r12, lr}
-    ldr r2, [r0, #0x1d0]
+    ldr r2, [r0, #WCP_SI_DP_PRESENT_COUNT_OFF]
     ldr pc, =p0916_si_remove_present_resume
 .size p0916_si_remove_present_hook, .-p0916_si_remove_present_hook
 

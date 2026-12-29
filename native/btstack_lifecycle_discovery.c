@@ -1340,6 +1340,7 @@ enum {
     P0916_CLI_COOLDOWN_S2 = 45u,
     P0916_CLI_COOLDOWN_S3 = 150u,
     P0916_CLI_COOLDOWN_NON_IAP2 = 150u,
+    P0916_CLI_MAX_EARLY_RETRIES = 2u,
 };
 
 struct p0916_cli_peer_slot {
@@ -1348,6 +1349,7 @@ struct p0916_cli_peer_slot {
     uint8_t acl_seen;
     uint8_t auto_attempted;
     uint8_t reject_strikes;
+    uint8_t early_retries;
     uint16_t cooldown_ticks;
 };
 
@@ -1570,6 +1572,7 @@ static void cli_on_peer_authenticated(const uint8_t peer_lsb[6])
     struct p0916_cli_peer_slot *slot = cli_find_or_alloc_peer(cli_rt, peer_lsb);
     if (slot != NULL) {
         slot->reject_strikes = 0u;
+        slot->early_retries = 0u;
         slot->cooldown_ticks = 0u;
     }
 }
@@ -1717,8 +1720,18 @@ static void cli_rf_cb(struct p0916_rfcomm_descriptor *channel, const struct p091
         if (cli_rt->state == P0916_CLI_ACTIVE) {
             if (cli_rt->has_active_peer) {
                 struct p0916_cli_peer_slot *slot = cli_find_peer(cli_rt, cli_rt->active_peer_lsb);
-                if (slot != NULL && slot->cooldown_ticks < 3u)
-                    slot->cooldown_ticks = 3u;
+                if (slot != NULL) {
+                    uint16_t min_cd = 3u;
+                    if (link_stage >= LINK_DETECT && link_stage < LINK_AUTH_POST &&
+                        slot->early_retries < P0916_CLI_MAX_EARLY_RETRIES) {
+                        ++slot->early_retries;
+                        slot->auto_attempted = 0u;
+                        min_cd = (slot->early_retries == 1u) ? 3u : 8u;
+                        P0916_DETECT_STATUS("P0916_CLI_EARLY_RETRY", slot->early_retries);
+                    }
+                    if (slot->cooldown_ticks < min_cd)
+                        slot->cooldown_ticks = min_cd;
+                }
             }
             cli_rt->has_active_peer = 0u;
             cli_rt->state = P0916_CLI_IDLE;
@@ -1949,6 +1962,7 @@ static void cli_on_poll_evm(struct p0916_evm_timer *timer)
             if (cli->peers[i].valid) {
                 cli->peers[i].auto_attempted = 0u;
                 cli->peers[i].reject_strikes = 0u;
+                cli->peers[i].early_retries = 0u;
                 cli->peers[i].cooldown_ticks = 0u;
             }
         }
@@ -1971,8 +1985,10 @@ static void cli_on_poll_evm(struct p0916_evm_timer *timer)
             slot->acl_seen = 1u;
     }
     for (size_t i = 0u; i < P0916_CLI_MAX_PEERS; ++i) {
-        if (cli->peers[i].valid && !cli->peers[i].acl_seen)
+        if (cli->peers[i].valid && !cli->peers[i].acl_seen) {
             cli->peers[i].auto_attempted = 0u;
+            cli->peers[i].early_retries = 0u;
+        }
     }
 
     int manual_disc = cli_manual_disc_present();
@@ -2014,6 +2030,7 @@ static void cli_on_poll_evm(struct p0916_evm_timer *timer)
             if (cli->peers[i].valid) {
                 cli->peers[i].cooldown_ticks = 0u;
                 cli->peers[i].auto_attempted = 0u;
+                cli->peers[i].early_retries = 0u;
             }
         }
         (void)P0916_TRIAL_LOG("P0916_CLI_DIAL_REQ\n");

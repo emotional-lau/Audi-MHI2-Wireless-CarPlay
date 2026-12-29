@@ -1,6 +1,7 @@
 """Host C unit tests, SQLite schema end-to-end check, QNX ELF audit, and Unicorn ARM32 SCTLR.A=1 check for wcp_wifi_cfg."""
 
 from hashlib import pbkdf2_hmac
+import os
 from pathlib import Path
 import sqlite3
 import struct
@@ -156,6 +157,46 @@ static void test_blob_and_cfg_parsers(void)
     const char *cfg_bad = "SSID=\"OnlySSID\"\nPSK=1234\n";
     CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_bad, strlen(cfg_bad), &uap) == 1);
     CHECK(uap.has_ssid == 1 && uap.has_pmk == 0);
+
+    /* 5b. Comma-separated Channel=N,M forms and malformed rejection */
+    const char *cfg_ch03 = "Channel=0,3\nSSID=\"CLU7AP\"\n";
+    CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_ch03, strlen(cfg_ch03), &uap) == 1);
+    CHECK(uap.has_channel == 1 && uap.channel == 0);
+
+    const char *cfg_ch01 = "Channel=0,1\r\n";
+    CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_ch01, strlen(cfg_ch01), &uap) == 1);
+    CHECK(uap.has_channel == 1 && uap.channel == 0);
+
+    const char *cfg_ch62 = "Channel=6,2\n";
+    CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_ch62, strlen(cfg_ch62), &uap) == 1);
+    CHECK(uap.has_channel == 1 && uap.channel == 6);
+
+    const char *cfg_ch114 = "Channel=11,4\n";
+    CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_ch114, strlen(cfg_ch114), &uap) == 1);
+    CHECK(uap.has_channel == 1 && uap.channel == 11);
+
+    const char *bad_ch_cases[] = {
+        "Channel=0,\n",
+        "Channel=,1\n",
+        "Channel=0,1,2\n",
+        "Channel=0,abc\n",
+        "Channel=abc,1\n",
+    };
+    for (size_t i = 0u; i < sizeof(bad_ch_cases) / sizeof(bad_ch_cases[0]); ++i) {
+        CHECK(wcp_wcfg_parse_uaputl_cfg(bad_ch_cases[i], strlen(bad_ch_cases[i]), &uap) == 0);
+        CHECK(uap.has_channel == 0);
+    }
+
+    /* 5c. Live SSID vs /tmp/uaputl.cfg SSID cross-check */
+    CHECK(wcp_wcfg_parse_uaputl_cfg(cfg_txt, strlen(cfg_txt), &uap) == 1);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "Audi Test AP") == 1);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "Audi Test AQ") == 0);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "MarvellDefault16") == 0);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "0123456789012345678901234567890123") == 0);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, NULL) == -1);
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "") == -1);
+    memset(&uap, 0, sizeof(uap));
+    CHECK(wcp_wcfg_match_live_ssid(&uap, "Audi Test AP") == -1);
 }
 
 static void test_verify_psk(void)
@@ -381,6 +422,8 @@ def run_unicorn_arm32_test(elf_path: Path):
         if name and sec != 0
     }
     fn_parse = syms['wcp_wcfg_parse_persistence_blob']
+    fn_parse_cfg = syms['wcp_wcfg_parse_uaputl_cfg']
+    fn_match_live = syms['wcp_wcfg_match_live_ssid']
     fn_verify = syms['wcp_wcfg_verify_psk']
     fn_uuid = syms['wcp_wcfg_format_uuid_v4']
 
@@ -512,7 +555,34 @@ def run_unicorn_arm32_test(elf_path: Path):
     uuid_got = bytes(uc.mem_read(uuid_out_addr, 37))
     assert uuid_got == b'01234567-89ab-4def-bedc-ba9876543210\x00', f'ARM32 format_uuid_v4 mismatch: {uuid_got!r}'
 
-    print('PASS: Unicorn ARM32 (SCTLR.A=1) parse_persistence_blob, 4096-iter PBKDF2 verify_psk & format_uuid_v4 passed.')
+    # Test wcp_wcfg_parse_uaputl_cfg (Channel=0,1) & wcp_wcfg_match_live_ssid at unaligned +1 offsets under SCTLR.A=1
+    cfg_bytes = b'ap_config={\n Channel=0,1\n SSID="TestAP"\n}\n'
+    cfg_addr = scratch + 0x2401  # deliberate unaligned
+    uap_struct_addr = scratch + 0x2500
+    uc.mem_write(cfg_addr, cfg_bytes)
+    uc.reg_write(UC_ARM_REG_SP, stack_base + 0x10000)
+    uc.reg_write(UC_ARM_REG_LR, stop_addr)
+    uc.reg_write(UC_ARM_REG_R0, cfg_addr)
+    uc.reg_write(UC_ARM_REG_R1, len(cfg_bytes))
+    uc.reg_write(UC_ARM_REG_R2, uap_struct_addr)
+    uc.emu_start(fn_parse_cfg, stop_addr)
+    assert uc.reg_read(UC_ARM_REG_R0) == 1, 'ARM32 parse_uaputl_cfg failed'
+
+    for label, env_bytes, expected_rc in (
+        ('match', b'TestAP\x00', 1),
+        ('mismatch', b'Default16SSID000\x00', 0),
+        ('empty', b'\x00', 0xffffffff),
+    ):
+        env_addr = scratch + 0x2601  # deliberate unaligned
+        uc.mem_write(env_addr, env_bytes)
+        uc.reg_write(UC_ARM_REG_SP, stack_base + 0x10000)
+        uc.reg_write(UC_ARM_REG_LR, stop_addr)
+        uc.reg_write(UC_ARM_REG_R0, uap_struct_addr)
+        uc.reg_write(UC_ARM_REG_R1, env_addr)
+        uc.emu_start(fn_match_live, stop_addr)
+        assert uc.reg_read(UC_ARM_REG_R0) == expected_rc, f'ARM32 match_live_ssid ({label}) unexpected rc'
+
+    print('PASS: Unicorn ARM32 (SCTLR.A=1) parse_persistence_blob, parse_uaputl_cfg, match_live_ssid, 4096-iter PBKDF2 verify_psk & format_uuid_v4 passed.')
 
 
 def main():
@@ -522,7 +592,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='wcp_wcfg_test_') as td:
         td_path = Path(td)
         run_host_tests(zig, native, td_path)
-        elf_out = repo / 'local' / 'wcp_wifi_cfg'
+        build_dir = Path(os.environ.get('WCP_BUILD_DIR') or repo / 'local').resolve()
+        elf_out = build_dir / 'wcp_wifi_cfg'
         build_wifi_cfg(elf_out, zig=zig)
         run_unicorn_arm32_test(elf_out)
 

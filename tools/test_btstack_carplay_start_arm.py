@@ -464,7 +464,7 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     assert 'P0916_IAP2_CARPLAY_START_PEER_ACK\n' in f.logs()
     assert CARPLAY_START_ACKED_PATH in f.files
     assert AUTH_PEER_MAC_PATH in f.files
-    # RFCOMM disconnect after Wi-Fi handover MUST retain auth_peer.bin & si_wcp.trigger
+    # Stage 6B-2: RFCOMM disconnect after Wi-Fi handover MUST retain auth_peer.bin & si_wcp.trigger
     # for _carplay-ctrl._tcp reconnect until p0916_before_bt_stopped().
     f.send_rf_event(4)
     assert AUTH_PEER_MAC_PATH in f.files
@@ -571,7 +571,7 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     assert CARPLAY_START_ACKED_PATH not in f.files
     assert AUTH_PEER_MAC_PATH not in f.files
 
-    # 8. (si_wcp.log present): 0x4300 arrives before dio_manager writes wcp_server.ready ->
+    # 8. Stage 6B-2 (si_wcp.log present): 0x4300 arrives before dio_manager writes wcp_server.ready ->
     #    must touch si_wcp.trigger, log CARPLAY_WAIT_SERVER, bare-ACK 0x4300, and arm 1s timer WITHOUT
     #    sending 0x4301 early; then once wcp_server.ready appears, timer sends full 0x4301 (trigger=1)!
     si_wcp_log = '/ramdisk/p0916-btstack-trial/si_wcp.log'
@@ -1523,7 +1523,7 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
         assert f.cmgr_handler is None and not f.active_timers and f.stack_lock_depth == 0
     assert_no_wcp_secrets(f, ssid5, pass5, dev5, pi5, check_heap=True)
 
-    # 30. wired_carplay.active pauses SDP & consumes wcp_bt_dial.req;
+    # 30. Step 2D-2: wired_carplay.active pauses SDP & consumes wcp_bt_dial.req;
     #     unplug resets auto_attempted/reject_strikes, settles 2 ticks, then auto-dials on tick 3.
     f = BtstackAuthFixture(
         candidate, fake_cert, rfcomm_mtu=48, peer_receive_limit=2048, on_usleep=mock_responder(),
@@ -1560,7 +1560,7 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     f.send_sdp_event(0x48)
     finish_and_check_cleanup(f)
 
-    # 31. wired_carplay.active + pre-existing wcp_manual_disc.flag preserves manual_disc
+    # 31. Step 2D-2: wired_carplay.active + pre-existing wcp_manual_disc.flag preserves manual_disc
     #     across wired unplug and suppresses auto-dial until wcp_manual_disc.flag is removed.
     f = BtstackAuthFixture(
         candidate, fake_cert, rfcomm_mtu=48, peer_receive_limit=2048, on_usleep=mock_responder(),
@@ -1585,8 +1585,181 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     f.send_sdp_event(0x48)
     finish_and_check_cleanup(f)
 
+    # 32. Early pre-auth RFCOMM disconnect auto-retry (export-03 reproducer):
+    #     6s (3 ticks) -> 16s (8 ticks) backoff, max 2 retries (3 total attempts), then stops.
+    f = BtstackAuthFixture(
+        candidate, fake_cert, rfcomm_mtu=48, peer_receive_limit=2048, on_usleep=mock_responder(),
+    )
+    f.files[WIFI_CFG_PATH] = bytearray(wifi5_blob)
+    f.me_acl_up = True
+    f.start()
+    for _ in range(2):
+        f.fire_timer(ms=2000)
+    f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 1
+    assert f.logs().count('P0916_CLI_AUTO_START\n') == 1
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    # Early close while still in LINK_DETECT -> retry #1 armed with 3-tick (6s) cooldown
+    f.send_rf_event(4, client=True)
+    assert 'P0916_CLI_EARLY_RETRY status=0x00000001\n' in f.logs()
+    assert 'P0916_RF_REARMED\n' in f.logs()
+    for _ in range(2):
+        f.fire_timer(ms=2000)
+        assert len(f.sdp_queries) == 1
+    f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 2
+    assert f.logs().count('P0916_CLI_AUTO_START\n') == 2
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    # Advance to LINK_SYNACK then early close -> retry #2 armed with 8-tick (16s) cooldown
+    f.rx_bytes(DETECT_BYTES, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.send_rf_event(4, client=True)
+    assert 'P0916_CLI_EARLY_RETRY status=0x00000002\n' in f.logs()
+    for _ in range(7):
+        f.fire_timer(ms=2000)
+        assert len(f.sdp_queries) == 2
+    f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 3
+    assert f.logs().count('P0916_CLI_AUTO_START\n') == 3
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    # 3rd early close hits max retries -> no retry #3, auto_attempted stays 1
+    f.send_rf_event(4, client=True)
+    assert 'P0916_CLI_EARLY_RETRY status=0x00000003\n' not in f.logs()
+    for _ in range(15):
+        f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 3
+    finish_and_check_cleanup(f)
+
+    # 33. Early-retry negative guards: LINK_AUTH_POST normal close and LINK_DONE protocol error
+    #     must NOT trigger P0916_CLI_EARLY_RETRY and must keep auto_attempted=1.
+    # 33a: LINK_AUTH_POST close
+    f = make_outbound_fixture(
+        candidate, fake_cert, challenge, expected_sig, mock_responder(), wifi5_blob, sdp_ch=9,
+    )
+    complete_iap2_handshake(f, fake_cert, challenge, client=True)
+    f.rx_bytes(make_frame(0x40, 0x45, 0x2e, 0x02, accept_msg), client=True)
+    f.consume_tx_frame()
+    f.drain_tx(client=True)
+    f.send_rf_event(4, client=True)
+    assert 'P0916_CLI_EARLY_RETRY' not in f.logs()
+    for _ in range(10):
+        f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 1
+    finish_and_check_cleanup(f)
+
+    # 33b: LINK_DONE protocol mismatch close
+    f = make_outbound_fixture(
+        candidate, fake_cert, challenge, expected_sig, mock_responder(), wifi5_blob, sdp_ch=9,
+    )
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.rx_bytes(b'\xde\xad\xbe\xef\x00\x00', client=True)
+    f.send_rf_event(4, client=True)
+    assert 'P0916_IAP2_LINK_DETECT_MISMATCH\n' in f.logs()
+    assert 'P0916_CLI_EARLY_RETRY' not in f.logs()
+    for _ in range(10):
+        f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 1
+    finish_and_check_cleanup(f)
+
+    # 34. Early-retry counter reset on ACL drop/reconnect and on cli_on_peer_authenticated.
+    # 34a: ACL offline -> online resets early_retries and auto_attempted
+    f = BtstackAuthFixture(
+        candidate, fake_cert, rfcomm_mtu=48, peer_receive_limit=2048, on_usleep=mock_responder(),
+    )
+    f.files[WIFI_CFG_PATH] = bytearray(wifi5_blob)
+    f.me_acl_up = True
+    f.start()
+    for _ in range(3):
+        f.fire_timer(ms=2000)
+    for wait_ticks in (3, 8, 10):
+        f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+        f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+        f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+        f.drain_tx(client=True)
+        f.tx_bytes.clear()
+        f.send_rf_event(4, client=True)
+        for _ in range(wait_ticks):
+            f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 3
+    f.me_acl_up = False
+    f.fire_timer(ms=2000)
+    f.me_acl_up = True
+    f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 4
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.send_rf_event(4, client=True)
+    assert f.logs().count('P0916_CLI_EARLY_RETRY status=0x00000001\n') == 2
+    finish_and_check_cleanup(f)
+
+    # 34b: cli_on_peer_authenticated resets early_retries & slot cooldown without ACL drop
+    f = BtstackAuthFixture(
+        candidate, fake_cert, rfcomm_mtu=48, peer_receive_limit=2048, on_usleep=mock_responder(),
+    )
+    f.files[WIFI_CFG_PATH] = bytearray(wifi5_blob)
+    f.me_acl_up = True
+    f.start()
+    for _ in range(3):
+        f.fire_timer(ms=2000)
+    # Early drop #1 -> retry #1 after 3 ticks
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.send_rf_event(4, client=True)
+    for _ in range(3):
+        f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 2
+    # Early drop #2 -> early_retries=2, auto_attempted=0, slot cooldown=8, cli cooldown=3
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.send_rf_event(4, client=True)
+    assert 'P0916_CLI_EARLY_RETRY status=0x00000002\n' in f.logs()
+    for _ in range(3):
+        f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 2
+    # Passive auth succeeds for same peer -> cli_on_peer_authenticated resets early_retries & slot cooldown
+    f.tx_bytes.clear()
+    complete_iap2_handshake(f, fake_cert, challenge, client=False)
+    f.rx_bytes(make_frame(0x40, 0x45, 0x2e, 0x02, accept_msg))
+    f.consume_tx_frame()
+    f.drain_tx()
+    f.send_rf_event(4)
+    # Next poll auto-dials immediately (slot cooldown cleared); early drop logs EARLY_RETRY=1 again
+    f.fire_timer(ms=2000)
+    assert len(f.sdp_queries) == 3
+    f.send_sdp_event(0x46, SDP_CH_FMT + b'\x09')
+    f.arm.mem_write(PEER_OBJ, bytes(f.peer_data))
+    f.send_rf_event(2, status=0, data_ptr=PEER_OBJ, client=True)
+    f.drain_tx(client=True)
+    f.tx_bytes.clear()
+    f.send_rf_event(4, client=True)
+    assert f.logs().count('P0916_CLI_EARLY_RETRY status=0x00000001\n') == 2
+    finish_and_check_cleanup(f)
+
     mode_label = 'coupled mfi_signer + btstack' if signer_bytes is not None else 'btstack (mocked IPC)'
-    print(f'PASS: [{profile}] All 31 CarPlayStartSession ARM Unicorn scenarios passed ({mode_label}).')
+    print(f'PASS: [{profile}] All 34 Stage 6A/6B/2C/2D-2 CarPlayStartSession ARM Unicorn scenarios passed ({mode_label}).')
 
 
 if __name__ == '__main__':

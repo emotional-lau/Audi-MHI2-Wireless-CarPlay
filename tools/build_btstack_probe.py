@@ -15,7 +15,7 @@ from p0916_arm_view import load_view
 from p0916_btstack_rfcomm_sdp_audit import BDC_LIST_WORDS, EIR_WORDS, EVM_WORDS, ME_LOCAL_BDADDR_WORDS, PEER_SECURITY_WORDS
 from p0916_iap2_identification import bluetooth_address_bytes, write_payload_header
 from p0916_rfcomm_probe_audit import verify
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from wcp_profiles import ALL_PROFILES, resolve_profile, write_generated_profile
 
 
 PAGE = 0x1000
@@ -117,14 +117,19 @@ def compile_payload(zig, destination, *, discovery_trial=False, rfcomm_trial=Fal
     if carplay_start_trial:
         defines.append('-DP0916_IAP2_CARPLAY_START_TRIAL')
     # Request the target feature directly because Zig 0.14.1 ignores -mno-unaligned-access here.
-    subprocess.run([
-        zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
-        '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
-        '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
-        '-nostdlib', '-Wall', '-Wextra', '-Werror', f'-Wl,-T,{src / prof.bt.ld_relpath}',
-        '-Wl,-e,p0916_start_hook', '-Wl,--no-undefined',
-        *defines, *[str(src / file) for file in sources], '-o', str(destination),
-    ], check=True)
+    with tempfile.TemporaryDirectory() as gen_td:
+        gen_dir = Path(gen_td)
+        _hdr, bt_ld, _si_ld = write_generated_profile(prof, gen_dir)
+        subprocess.run([
+            zig, 'cc', '-target', 'arm-freestanding-eabi', '-mcpu=cortex_a9+strict_align', '-marm',
+            '-mfloat-abi=soft', '-Os', '-g', '-ffreestanding', '-fno-builtin', '-fno-pic',
+            '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-fno-stack-protector',
+            '-nostdlib', '-Wall', '-Wextra', '-Werror',
+            '-DWCP_USE_GENERATED_PROFILE=1', '-I', str(gen_dir), '-I', str(src),
+            f'-Wl,-T,{bt_ld}',
+            '-Wl,-e,p0916_start_hook', '-Wl,--no-undefined',
+            *defines, *[str(src / file) for file in sources], '-o', str(destination),
+        ], check=True)
 
 
 def build_candidate(btstack, payload_path, *, discovery_trial=False, peer_audit=False,

@@ -1,0 +1,460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/profiles/_schema.json",
+  "title": "MHI2 Wireless CarPlay Declarative Firmware Profile (Form A)",
+  "description": "Single source of truth for an Audi Harman MHI2 firmware profile. tools/wcp_profiles.py auto-discovers profiles/<id>/profile.json, validates it against these rules, and generates temporary C/ASM headers and linker scripts at build time. Optional profile-specific release notes may be placed at profiles/<id>/README.txt or referenced via package.readme.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "display_name",
+    "family",
+    "c_macro",
+    "allowed_trains",
+    "test_trains",
+    "airplay",
+    "dio_manager",
+    "connectionmanager",
+    "smartphone_integrator",
+    "btstack",
+    "artifacts",
+    "package"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Profile directory name and CLI --profile identifier."
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "family": {
+      "type": "string",
+      "enum": ["clu6", "clu7", "clu8p"],
+      "description": "Harman MHI2 software generation family."
+    },
+    "c_macro": {
+      "type": "string",
+      "pattern": "^WCP_PROFILE_[A-Z0-9_]+$",
+      "description": "Unique C preprocessor identifier defined as 1 in generated headers."
+    },
+    "allowed_trains": {
+      "type": "array",
+      "minLength": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Firmware trains accepted by wcp_installer.sh, ordered longest-prefix-first."
+    },
+    "test_trains": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary", "alt", "rejected"],
+      "properties": {
+        "primary": { "type": "string", "minLength": 1 },
+        "alt": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "rejected": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "airplay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["http_server_create_rva", "rvas", "struct_offsets", "fingerprints"],
+      "properties": {
+        "http_server_create_rva": { "$ref": "#/$defs/hex_u32" },
+        "rvas": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "txt_set_return",
+            "events_create_ret",
+            "screen_sec_ret",
+            "session_setup_ret",
+            "delegate_open",
+            "delegate_fin",
+            "delegate_handle"
+          ],
+          "properties": {
+            "txt_set_return": { "$ref": "#/$defs/hex_u32" },
+            "events_create_ret": { "$ref": "#/$defs/hex_u32" },
+            "screen_sec_ret": { "$ref": "#/$defs/hex_u32" },
+            "session_setup_ret": { "$ref": "#/$defs/hex_u32" },
+            "delegate_open": { "$ref": "#/$defs/hex_u32" },
+            "delegate_fin": { "$ref": "#/$defs/hex_u32" },
+            "delegate_handle": { "$ref": "#/$defs/hex_u32" }
+          }
+        },
+        "struct_offsets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sess_event_client": { "$ref": "#/$defs/hex_u32" },
+            "sess_main_audio": { "$ref": "#/$defs/hex_u32" },
+            "sess_alt_audio": { "$ref": "#/$defs/hex_u32" },
+            "sess_timing_fd": { "$ref": "#/$defs/hex_u32" },
+            "sess_screen": { "$ref": "#/$defs/hex_u32" },
+            "screen_aes_valid": { "$ref": "#/$defs/hex_u32" }
+          }
+        },
+        "fingerprints": {
+          "type": "array",
+          "minItems": 23,
+          "maxItems": 23,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rva", "bytes", "name"],
+            "properties": {
+              "rva": { "$ref": "#/$defs/hex_u32" },
+              "bytes": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+              "name": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "dio_manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "new_mgr_ret",
+        "mgr_size",
+        "iface_ret",
+        "fill_dims_addr",
+        "restart_mdnsd_addr",
+        "start_airplay_addr",
+        "dims_offset",
+        "si_init_sharedptr_ret",
+        "ap_proxy_ctor_addr",
+        "ap_proxy_notify_addr",
+        "ap_proxy_dtor_addr",
+        "pps_proxy_off",
+        "pps_proxy_stop_addr",
+        "pps_proxy_start_addr",
+        "dsi_carplay_off",
+        "nightmode_off",
+        "si_notify_direct_cb"
+      ],
+      "properties": {
+        "new_mgr_ret": { "$ref": "#/$defs/hex_u32" },
+        "mgr_size": { "$ref": "#/$defs/hex_u32" },
+        "iface_ret": { "$ref": "#/$defs/hex_u32" },
+        "fill_dims_addr": { "$ref": "#/$defs/hex_u32" },
+        "restart_mdnsd_addr": { "$ref": "#/$defs/hex_u32" },
+        "start_airplay_addr": { "$ref": "#/$defs/hex_u32" },
+        "dims_offset": { "$ref": "#/$defs/hex_u32" },
+        "si_init_sharedptr_ret": { "$ref": "#/$defs/hex_u32" },
+        "ap_proxy_ctor_addr": { "$ref": "#/$defs/hex_u32" },
+        "ap_proxy_notify_addr": { "$ref": "#/$defs/hex_u32" },
+        "ap_proxy_dtor_addr": { "$ref": "#/$defs/hex_u32" },
+        "pps_proxy_off": { "$ref": "#/$defs/hex_u32" },
+        "pps_proxy_stop_addr": { "$ref": "#/$defs/hex_u32" },
+        "pps_proxy_start_addr": { "$ref": "#/$defs/hex_u32" },
+        "dsi_carplay_off": { "$ref": "#/$defs/hex_u32" },
+        "nightmode_off": { "$ref": "#/$defs/hex_u32" },
+        "si_notify_direct_cb": { "type": "boolean" },
+        "si_launcher_off": { "$ref": "#/$defs/hex_u32" },
+        "si_state_cb_off": { "$ref": "#/$defs/hex_u32" },
+        "si_state_delta_off": { "$ref": "#/$defs/hex_u32" },
+        "si_state_cb_addr": { "$ref": "#/$defs/hex_u32" }
+      }
+    },
+    "connectionmanager": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "sha1",
+        "sha256",
+        "rx_file_size",
+        "count_func",
+        "count_caller",
+        "patches",
+        "pf_path_patches",
+        "proven_words"
+      ],
+      "properties": {
+        "size": { "type": "integer", "minimum": 1 },
+        "sha1": { "$ref": "#/$defs/sha1" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "rx_file_size": { "$ref": "#/$defs/hex_u32" },
+        "count_func": { "$ref": "#/$defs/hex_u32" },
+        "count_caller": { "$ref": "#/$defs/hex_u32" },
+        "patches": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "$ref": "#/$defs/hex_u32" }
+          }
+        },
+        "pf_path_patches": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["offset", "orig", "new"],
+            "properties": {
+              "offset": { "$ref": "#/$defs/hex_u32" },
+              "orig": { "type": "string", "pattern": "^/etc/pf\\." },
+              "new": { "type": "string", "pattern": "^/tmp/pf\\." }
+            }
+          }
+        },
+        "proven_words": { "$ref": "#/$defs/hex_word_map" }
+      }
+    },
+    "smartphone_integrator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha1",
+        "sha256",
+        "layout",
+        "write_plt",
+        "exit_plt",
+        "offsets",
+        "flags",
+        "sites",
+        "required_plt",
+        "ld_symbols",
+        "proven_words",
+        "test_meta"
+      ],
+      "properties": {
+        "sha1": { "$ref": "#/$defs/sha1" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "layout": { "$ref": "#/$defs/graft_layout" },
+        "write_plt": { "$ref": "#/$defs/hex_u32" },
+        "exit_plt": { "$ref": "#/$defs/hex_u32" },
+        "offsets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ctrl_dsi_impl_off",
+            "dp_active_app_off",
+            "dp_active_dev_off",
+            "dp_internal_restart_off"
+          ],
+          "properties": {
+            "ctrl_dsi_impl_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_discovered_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_present_count_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_present_entries_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_active_app_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_active_dev_off": { "$ref": "#/$defs/hex_u32" },
+            "dp_internal_restart_off": { "$ref": "#/$defs/hex_u32" },
+            "ctrl_active_dev_off": { "$ref": "#/$defs/hex_u32" },
+            "ctrl_internal_restart_off": { "$ref": "#/$defs/hex_u32" }
+          }
+        },
+        "flags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["clear_restart_on_remove", "hook_variant_clu7", "watcher_use_osal_thread"],
+          "properties": {
+            "clear_restart_on_remove": { "type": "boolean" },
+            "hook_variant_clu7": { "type": "boolean" },
+            "prepare_dp_reg_r5": { "type": ["boolean", "null"] },
+            "watcher_use_osal_thread": { "type": "boolean" }
+          }
+        },
+        "sites": {
+          "type": "array",
+          "minItems": 11,
+          "maxItems": 11,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["va", "symbol", "link"],
+            "properties": {
+              "va": { "$ref": "#/$defs/hex_u32" },
+              "symbol": { "type": "string", "minLength": 1 },
+              "link": { "type": "boolean" }
+            }
+          }
+        },
+        "required_plt": { "$ref": "#/$defs/plt_map" },
+        "ld_symbols": { "$ref": "#/$defs/sym_addr_map" },
+        "proven_words": { "$ref": "#/$defs/hex_word_map" },
+        "test_meta": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stock_getpid_helper", "trace_ptr_va", "restart_fn"],
+          "properties": {
+            "stock_getpid_helper": { "type": ["string", "null"] },
+            "trace_ptr_va": { "type": ["string", "null"] },
+            "restart_fn": { "$ref": "#/$defs/hex_u32" },
+            "restart_block_stop": { "$ref": "#/$defs/hex_u32" },
+            "restart_allow_stop": { "$ref": "#/$defs/hex_u32" },
+            "restart_resume_stop": { "$ref": "#/$defs/hex_u32" }
+          }
+        }
+      }
+    },
+    "btstack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha1",
+        "sha256",
+        "layout",
+        "start_site",
+        "start_resume",
+        "stop_sites",
+        "stock_shutdown",
+        "eir_site",
+        "eir_buf_off",
+        "eir_len_off",
+        "use_p0916_audit",
+        "stock_plt",
+        "trace_write_plt",
+        "discovery_unlink_plt",
+        "auth_resp_plt",
+        "bluesdk_table",
+        "ld_symbols",
+        "eir_words",
+        "proven_words"
+      ],
+      "properties": {
+        "sha1": { "$ref": "#/$defs/sha1" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "layout": { "$ref": "#/$defs/graft_layout" },
+        "start_site": { "$ref": "#/$defs/hex_u32" },
+        "start_resume": { "$ref": "#/$defs/hex_u32" },
+        "stop_sites": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/hex_u32" }
+        },
+        "stock_shutdown": { "$ref": "#/$defs/hex_u32" },
+        "eir_site": { "$ref": "#/$defs/hex_u32" },
+        "eir_buf_off": { "$ref": "#/$defs/hex_u32" },
+        "eir_len_off": { "$ref": "#/$defs/hex_u32" },
+        "use_p0916_audit": { "type": "boolean" },
+        "stock_plt": { "$ref": "#/$defs/plt_map" },
+        "trace_write_plt": { "$ref": "#/$defs/hex_u32" },
+        "discovery_unlink_plt": { "$ref": "#/$defs/hex_u32" },
+        "auth_resp_plt": { "$ref": "#/$defs/plt_map" },
+        "bluesdk_table": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rf_register",
+            "rf_deregister",
+            "rf_accept",
+            "sdp_add_record",
+            "sdp_remove_record"
+          ],
+          "properties": {
+            "rf_register": { "$ref": "#/$defs/hex_u32" },
+            "rf_deregister": { "$ref": "#/$defs/hex_u32" },
+            "rf_accept": { "$ref": "#/$defs/hex_u32" },
+            "sdp_add_record": { "$ref": "#/$defs/hex_u32" },
+            "sdp_remove_record": { "$ref": "#/$defs/hex_u32" }
+          }
+        },
+        "ld_symbols": { "$ref": "#/$defs/sym_addr_map" },
+        "eir_words": { "$ref": "#/$defs/hex_word_map" },
+        "proven_words": { "$ref": "#/$defs/hex_word_map" }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_relpaths", "candidate_sha1", "binary_sha1"],
+      "properties": {
+        "candidate_relpaths": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["btstack", "smartphone_integrator", "connectionmanager"],
+          "properties": {
+            "btstack": { "type": "string", "minLength": 1 },
+            "smartphone_integrator": { "type": "string", "minLength": 1 },
+            "connectionmanager": { "type": "string", "minLength": 1 }
+          }
+        },
+        "candidate_sha1": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["btstack", "smartphone_integrator", "connectionmanager"],
+          "properties": {
+            "btstack": { "$ref": "#/$defs/sha1" },
+            "smartphone_integrator": { "$ref": "#/$defs/sha1" },
+            "connectionmanager": { "$ref": "#/$defs/sha1" }
+          }
+        },
+        "binary_sha1": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/sha1" },
+          "required": [
+            "payload/btstack.wcpatch",
+            "payload/smartphone_integrator.wcpatch",
+            "payload/connectionmanager.wcpatch",
+            "payload/libp0916_wcp_hook.so"
+          ]
+        }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "zip_dt", "readme", "stock_dir_rel"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "zip_dt": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": { "type": "integer" }
+        },
+        "readme": { "type": "string", "minLength": 1 },
+        "stock_dir_rel": { "type": ["string", "null"] }
+      }
+    }
+  },
+  "$defs": {
+    "hex_u32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]+$"
+    },
+    "sha1": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "graft_layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["table_va", "code_va", "state_va"],
+      "properties": {
+        "table_va": { "$ref": "#/$defs/hex_u32" },
+        "code_va": { "$ref": "#/$defs/hex_u32" },
+        "state_va": { "$ref": "#/$defs/hex_u32" }
+      }
+    },
+    "hex_word_map": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/hex_u32" }
+    },
+    "plt_map": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "sym_addr_map": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/hex_u32" }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-"""ARM32 Unicorn regression tests for P0916 No-SIM connectionmanager patches."""
+"""ARM32 Unicorn regression tests for No-SIM & PF-redirected connectionmanager patches."""
 
 import argparse
 from pathlib import Path
@@ -23,7 +23,7 @@ SENTINEL_REGS = (
 
 
 def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes, *, profile: str = 'p0916'):
-    """Ensure candidate keeps exact ELF layout and only edits the 2 proven 4-byte instructions."""
+    """Ensure candidate keeps exact ELF layout and only edits the 2 instructions + 4 PF path strings (19 bytes)."""
     cm = resolve_profile(profile).cm
     if len(stock_bytes) != cm.size or len(candidate_bytes) != cm.size:
         raise AssertionError('connectionmanager size mismatch')
@@ -33,9 +33,16 @@ def verify_binary_diff(stock_bytes: bytes, candidate_bytes: bytes, *, profile: s
         raise AssertionError('connectionmanager ELF entry point changed')
     changed = [i for i, (a, b) in enumerate(zip(stock_bytes, candidate_bytes)) if a != b]
     expected = list(cm.expected_changed_offsets)
+    assert len(changed) == 19, f'expected 19 changed bytes, got {len(changed)}'
     assert changed == expected, f'unexpected changed offsets: {[hex(x) for x in changed]}'
-    for addr, (_orig, patched) in cm.patches.items():
-        assert struct.unpack_from('<I', candidate_bytes, addr - 0x100000)[0] == patched
+    for va, (_orig, patched) in cm.patches.items():
+        assert struct.unpack_from('<I', candidate_bytes, va - 0x100000)[0] == patched
+    assert stock_bytes.count(b'/etc/pf.') == 4
+    assert candidate_bytes.count(b'/etc/pf.') == 0
+    assert candidate_bytes.count(b'-f/tmp/pf.') == 4
+    for off, orig_bytes, new_bytes in cm.pf_path_patches:
+        assert stock_bytes[off - 2:off + len(orig_bytes)] == b'-f' + orig_bytes
+        assert candidate_bytes[off - 2:off + len(new_bytes)] == b'-f' + new_bytes
 
 
 def setup_cm_emu(cm_bytes: bytes):
@@ -59,11 +66,11 @@ def setup_cm_emu(cm_bytes: bytes):
 
 
 def run_path1_updatenodelist(cm_bytes: bytes, *, is_patched: bool, profile: str = 'p0916'):
-    """Simulate DSIWLAN::updateNodeList virtual call site."""
+    """Simulate DSIWLAN::updateNodeList virtual call site (nodelist_va - 0x14 .. nodelist_va + 8)."""
     cm = resolve_profile(profile).cm
-    nop_va = next(addr for addr, (_orig, patched) in cm.patches.items() if patched == 0xe1a00000)
-    start_va = nop_va - 0x14
-    end_va = nop_va + 8
+    nodelist_va = next(va for va in cm.patches if va != cm.count_func)
+    start_va = nodelist_va - 0x14
+    end_va = nodelist_va + 8
     emu, sp, data_base, stub_base = setup_cm_emu(cm_bytes)
     obj_ptr = data_base + 0x100
     vtable_ptr = data_base + 0x200
@@ -154,7 +161,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stock_cm', type=Path, help='stock connectionmanager binary')
     parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
-    parser.add_argument('--candidate', type=Path, help='patched connectionmanager path (optional; built in-memory if omitted)')
+    parser.add_argument('--candidate', type=Path, help='connectionmanager candidate path (optional; built in-memory if omitted)')
     args = parser.parse_args()
 
     stock_bytes = verify_stock_cm(args.stock_cm, profile=args.profile)
@@ -168,7 +175,7 @@ def main():
     run_path2_wlanservice_count(stock_bytes, is_patched=False, profile=args.profile)
     run_path2_wlanservice_count(candidate_bytes, is_patched=True, profile=args.profile)
 
-    print(f'{args.profile} connectionmanager No-SIM ARM32 Unicorn tests passed (path1 + path2).')
+    print(f'{args.profile} connectionmanager No-SIM + PF-redirect ARM32 Unicorn tests passed (path1 + path2 + 19-byte diff).')
 
 
 if __name__ == '__main__':

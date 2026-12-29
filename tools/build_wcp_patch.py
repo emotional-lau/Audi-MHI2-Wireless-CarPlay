@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from build_wcp_mfi_tools import build_one_tool, resolve_qnx_sdk
 from build_wcp_wifi_cfg import default_zig
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from wcp_profiles import ALL_PROFILES, SUPPORTED_PROFILES, resolve_profile
 
 
 BUILD_DIR = Path(os.environ.get('WCP_BUILD_DIR') or Path(__file__).resolve().parents[1] / 'local').resolve()
@@ -39,7 +39,13 @@ class Profile:
         if not stock_path.is_file():
             stock_path = app_image / self.name
         original = stock_path.read_bytes()
-        candidate = (candidates_dir / self.candidate).read_bytes()
+        cand_path = candidates_dir / self.candidate
+        if not cand_path.is_file():
+            for alt in (candidates_dir / f'{self.name}.patched', candidates_dir / Path(self.candidate).name):
+                if alt.is_file():
+                    cand_path = alt
+                    break
+        candidate = cand_path.read_bytes()
         self.check(original, candidate)
         return original, candidate
 
@@ -50,26 +56,28 @@ class Profile:
             raise ValueError(f'{self.name}: unexpected candidate, expected {self.candidate_sha1[:8]}')
 
 
-PROFILES = (
-    Profile('btstack', 'btstack.patched',
-            'd66bb2b5995a0034953f3b7f514c97a1bb0ec6d8', 'f074a1e251dcdd73f83314d88fc077fef5591a76'),
-    Profile('smartphone_integrator', 'smartphone_integrator.patched',
-            '53d46e8e033e6526f2081f7110fc0ae76bc11752', 'ed5f832710f3578961a58a501c45ac4595a2baed'),
-    Profile('connectionmanager', 'connectionmanager.patched',
-            '34ba56a1f48400f2bb5a9421d16c19422d6a1df3', 'dfb98db910e4e78152032bf5f07fecdf37b8dcfb'),
-)
+def _build_patch_set(profile: str) -> tuple[Profile, ...]:
+    fp = resolve_profile(profile)
+    stock_sha1 = {
+        'btstack': fp.bt.sha1,
+        'smartphone_integrator': fp.si.sha1,
+        'connectionmanager': fp.cm.sha1,
+    }
+    return tuple(
+        Profile(
+            name,
+            fp.artifacts.candidate_relpaths[name],
+            stock_sha1[name],
+            fp.artifacts.candidate_sha1[name],
+        )
+        for name in ('btstack', 'smartphone_integrator', 'connectionmanager')
+    )
+
 
 PROFILE_PATCH_SETS: dict[str, tuple[Profile, ...]] = {
-    'p0916': PROFILES,
-    'k0730_052prod': (
-        Profile('btstack', 'btstack.patched',
-                '836a0e7c137e17d624a2a60fbff1ebb384c01b19', '255cdc891235e11b2315b5b7953c6930f26ff310'),
-        Profile('smartphone_integrator', 'smartphone_integrator.patched',
-                'c4ac9fcf5d04bae5ef5251035150ee7a565f70c1', '64a0cd068ad632b49408c554e804a29b987e32b4'),
-        Profile('connectionmanager', 'connectionmanager.patched',
-                'f981f14a4f6da84616c74cacc0bd7c8a759ad89a', '5be7fef492e6696138403221459b37188ee99b74'),
-    ),
+    p: _build_patch_set(p) for p in SUPPORTED_PROFILES
 }
+PROFILES = PROFILE_PATCH_SETS['p0916']
 
 
 def get_patch_profiles(profile: str = 'p0916') -> tuple[Profile, ...]:
@@ -79,7 +87,7 @@ def get_patch_profiles(profile: str = 'p0916') -> tuple[Profile, ...]:
 
 def default_patch_output(profile: str = 'p0916') -> Path:
     resolve_profile(profile)
-    if profile == 'p0916' or os.environ.get('WCP_PATCH_DIR'):
+    if profile == 'p0916':
         return OUTPUT
     return (BUILD_DIR / profile / 'patch').resolve()
 
@@ -142,9 +150,7 @@ def make_patch(original: bytes, target: bytes) -> bytes:
 def build(app_image: Path, *, zig: str | None = None, sdk_lib: Path | None = None,
           candidates_dir: Path | None = None, out_dir: Path | None = None, profile: str = 'p0916'):
     patch_profiles = get_patch_profiles(profile)
-    cand_dir = candidates_dir if candidates_dir is not None else (
-        BUILD_DIR if (profile == 'p0916' or os.environ.get('WCP_BUILD_DIR')) else (BUILD_DIR / profile).resolve()
-    )
+    cand_dir = candidates_dir if candidates_dir is not None else BUILD_DIR
     target_dir = out_dir if out_dir is not None else default_patch_output(profile)
     # Validate every pair before replacing any local patch artifact.
     patches = {p.name: make_patch(*p.inputs(app_image, cand_dir)) for p in patch_profiles}
@@ -169,7 +175,7 @@ if __name__ == '__main__':
     parser.add_argument('--zig')
     parser.add_argument('--sdk-lib', type=Path)
     parser.add_argument('--candidates-dir', type=Path, default=None)
-    parser.add_argument('--out-dir', type=Path, default=None)
+    parser.add_argument('--out-dir', '--out', dest='out_dir', type=Path, default=None)
     args = parser.parse_args()
     build(args.app_image, zig=args.zig, sdk_lib=args.sdk_lib,
           candidates_dir=args.candidates_dir, out_dir=args.out_dir, profile=args.profile)

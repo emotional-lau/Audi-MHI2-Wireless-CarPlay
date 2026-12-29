@@ -1,4 +1,4 @@
-"""ARM32 Unicorn (SCTLR.A=1 strict alignment) tests for P0916 smartphone_integrator graft."""
+"""ARM32 Unicorn (SCTLR.A=1 strict alignment) tests for smartphone_integrator graft."""
 
 import argparse
 import os
@@ -27,66 +27,10 @@ from build_si_wireless_candidate import (
 )
 from build_wcp_hook_so import ZIG_DEFAULT
 from p0916_arm_calls import Exec
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from wcp_profiles import ALL_PROFILES, SUPPORTED_PROFILES, get_si_test_config, resolve_profile
 
 SI_TEST_PROFILES: dict[str, dict] = {
-    'p0916': {
-        'ao_enqueue': 0x14178c,
-        'insert_present': 0x16f828,
-        'update_discovered': 0x184240,
-        'connect': 0x166a00,
-        'remove_present_resume': 0x16a15c,
-        'on_device_removed': 0x1656c0,
-        'disconnect_stock': 0x165078,
-        'has_device_flag': 0x169018,
-        'stock_getpid_helper': 0x13f974,
-        's_pInstance': 0x1c6820,
-        'listener_array': 0x1c4c30,
-        'ao_reg_array': 0x1c5ff0,
-        'trace_ptr_va': 0x1c3994,
-        'prepare_stock': 0x180960,
-        'prepare_fast': 0x18080c,
-        'cleanup_stock': 0x180304,
-        'cleanup_fast': 0x1803d8,
-        'connect_same_resume': 0x1890dc,
-        'connect_same_exit': 0x188f80,
-        'restart_fn': 0x165870,
-        'restart_block_stop': 0x1658a8,
-        'restart_allow_stop': 0x1658bc,
-        'dsi_impl_off': 0xc44,
-        'active_app_off': 0x488,
-        'active_dev_off': 0x498,
-        'internal_restart_off': 0x4e4,
-        'clu7': False,
-    },
-    'k0730_052prod': {
-        'ao_enqueue': 0x140f10,
-        'insert_present': 0x16d0d8,
-        'update_discovered': 0x181e38,
-        'connect': 0x164414,
-        'remove_present_resume': 0x167a14,
-        'on_device_removed': 0x1631d8,
-        'disconnect_stock': 0x162bac,
-        'has_device_flag': None,
-        'stock_getpid_helper': None,
-        's_pInstance': 0x1c3110,
-        'listener_array': 0x1c1768,
-        'ao_reg_array': 0x1c29cc,
-        'trace_ptr_va': None,
-        'prepare_stock': 0x17e610,
-        'prepare_fast': 0x17e588,
-        'cleanup_stock': 0x17e2a4,
-        'cleanup_fast': 0x17e358,
-        'connect_same_resume': 0x185e30,
-        'connect_same_exit': 0x185d40,
-        'restart_fn': 0x162a28,
-        'restart_resume_stop': 0x162a34,
-        'dsi_impl_off': 0xb04,
-        'active_app_off': 0x480,
-        'active_dev_off': 0x490,
-        'internal_restart_off': 0x4dc,
-        'clu7': True,
-    },
+    p: get_si_test_config(p) for p in SUPPORTED_PROFILES
 }
 
 SI_LOG_PATH = '/ramdisk/p0916-btstack-trial/si_wcp.log'
@@ -105,12 +49,11 @@ MOCK_PTHREAD_DETACH = SCRATCH_BASE + 0x40200
 MOCK_LIBC_HANDLE = SCRATCH_BASE + 0x40500
 
 
-def maybe_add_emulator_path() -> None:
+def find_emulator() -> Path | None:
     env = os.environ.get('P0916_EMU')
     if env:
-        emu_dir = Path(env)
-        if emu_dir.is_dir() and str(emu_dir) not in sys.path:
-            sys.path.insert(0, str(emu_dir))
+        return Path(env)
+    return None
 
 
 def run_link_check(link_exe: bytes, profile: str = 'p0916'):
@@ -233,6 +176,7 @@ class SIFixture:
         self.servmngt_rc = 0x55
         self.proc_start_rc = 42
         self.has_flag_rc = 0
+        self.osal_thread_start_rc = 0
         self.on_usleep = None
         self.events: list[tuple] = []
         self.ustr_live: set[int] = set()
@@ -259,8 +203,8 @@ class SIFixture:
             self.arm.mem_write(ent_va + 0x00, struct.pack('<i', dev_id))
             self.arm.mem_write(ent_va + 0x1c, struct.pack('<I', conn_method))
             self.arm.mem_write(table_va + idx * 4, struct.pack('<I', ent_va))
-        self.arm.mem_write(dp + 0x1d0, struct.pack('<i', len(self.present_devices)))
-        self.arm.mem_write(dp + 0x1d8, struct.pack('<I', table_va if self.present_devices else 0))
+        self.arm.mem_write(dp + self.cfg.get('present_count_off', 0x1d0), struct.pack('<i', len(self.present_devices)))
+        self.arm.mem_write(dp + self.cfg.get('present_entries_off', 0x1d8), struct.pack('<I', table_va if self.present_devices else 0))
 
     def _ret(self, val=0):
         self.arm.reg_write(self.R[0], val & 0xffffffff)
@@ -346,6 +290,18 @@ class SIFixture:
         elif plt_name == 'memcpy':
             arm.mem_write(r0, bytes(arm.mem_read(r1, r2)))
             self._ret(r0)
+        elif plt_name == '_ZN4util6ThreadC1EPNS_10IRunnableTIKPKS0_EEPKcbt':
+            name = self._cstr(r2)
+            prio = struct.unpack_from('<I', arm.mem_read(arm.reg_read(self.REG_SP), 4), 0)[0]
+            assert r0 == r1 + 4 and name == 'wcp_watch' and r3 == 0 and prio == 0, (hex(r0), hex(r1), name, r3, prio)
+            vptr = struct.unpack_from('<I', arm.mem_read(r1, 4), 0)[0]
+            run_fn = struct.unpack_from('<I', arm.mem_read(vptr + 8, 4), 0)[0]
+            assert run_fn != 0, f'null IRunnableT::run at vptr={vptr:#x}'
+            self.events.append(('util_thread_ctor', r0, r1, name, r3, prio, run_fn))
+            self._ret(r0)
+        elif plt_name == '_ZN4osal6Thread5startEv':
+            self.events.append(('osal_thread_start', r0))
+            self._ret(self.osal_thread_start_rc)
         elif plt_name == 'dlopen':
             path = self._cstr(r0) if r0 else None
             self.events.append(('dlopen', path, r1))
@@ -426,8 +382,9 @@ class SIFixture:
             self.events.append(('connect', r0, r1, r2))
             self._ret(0)
         elif cpp_name == 'remove_present_resume':
-            expected_cnt = struct.unpack_from('<i', arm.mem_read(r0 + 0x1d0, 4), 0)[0]
-            assert r2 == expected_cnt, f'r2={r2} != dp[0x1d0]={expected_cnt}'
+            cnt_off = self.cfg.get('present_count_off', 0x1d0)
+            expected_cnt = struct.unpack_from('<i', arm.mem_read(r0 + cnt_off, 4), 0)[0]
+            assert r2 == expected_cnt, f'r2={r2} != dp[{cnt_off:#x}]={expected_cnt}'
             if r1 != 0x5700:
                 new_list = [(d, m) for d, m in self.present_devices if d != r1]
                 if len(new_list) != len(self.present_devices):
@@ -482,10 +439,14 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     dp_dev_off = cfg['active_dev_off']
     dp_rst_off = cfg['internal_restart_off']
     dsi_impl_off = cfg['dsi_impl_off']
+    discovered_off = cfg.get('discovered_off', 0x128)
+    present_cnt_off = cfg.get('present_count_off', 0x1d0)
     s_pinst = cfg['s_pInstance']
     listener_arr = cfg['listener_array']
     ao_reg_arr = cfg['ao_reg_array']
     clu7 = cfg['clu7']
+    prepare_dp_reg_r5 = cfg.get('prepare_dp_reg_r5', clu7)
+    use_osal_thread = cfg.get('use_osal_thread', False)
     plt_by_name = {name: va for va, name in si_prof.required_plt.items()}
     malloc_plt = plt_by_name['malloc']
     free_plt = plt_by_name['free']
@@ -514,10 +475,13 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert rc_main_no == 0x55
     assert ('servmngt_init', 11, 22) in fix.events
     assert SI_LOG_PATH not in fix.files
-    assert not any(ev[0] == 'dlsym' for ev in fix.events)
+    if use_osal_thread:
+        assert not any(ev[0] in ('util_thread_ctor', 'osal_thread_start') for ev in fix.events)
+    else:
+        assert not any(ev[0] == 'dlsym' for ev in fix.events)
 
-    # With trial directory -> writes P0916_SI_STARTED, resolves libc via dlopen
-    # (even when dlsym(RTLD_DEFAULT)==0), spawns watcher thread, writes P0916_SI_THREAD_OK, calls servmngt::init
+    # With trial directory -> writes P0916_SI_STARTED, spawns watcher thread (via dlopen/pthread or util::Thread),
+    # writes P0916_SI_THREAD_OK, calls servmngt::init
     fix.events.clear()
     fix.allow_open = True
     fix.servmngt_rc = 0x66
@@ -527,13 +491,28 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert ('servmngt_init', 33, 44) in fix.events
     assert b'P0916_SI_STARTED\n' in fix.files[SI_LOG_PATH]
     assert b'P0916_SI_THREAD_OK\n' in fix.files[SI_LOG_PATH]
-    assert ('dlopen', 'libc.so.3', 0x0005) in fix.events
-    assert ('dlsym', MOCK_LIBC_HANDLE, 'pthread_create') in fix.events
-    assert ('dlsym', MOCK_LIBC_HANDLE, 'pthread_detach') in fix.events
-    assert ('pthread_detach', 777) in fix.events
+    if use_osal_thread:
+        ctor_evs = [ev for ev in fix.events if ev[0] == 'util_thread_ctor']
+        start_evs = [ev for ev in fix.events if ev[0] == 'osal_thread_start']
+        assert len(ctor_evs) == 1 and len(start_evs) == 1
+        assert ctor_evs[0][1] == start_evs[0][1]
+        if 'si_watcher_run' in syms:
+            assert ctor_evs[0][6] == syms['si_watcher_run']
+        assert len(fix.allocs) - len(fix.freed) == 1
+        fix_err = SIFixture(candidate, syms, profile=profile)
+        fix_err.osal_thread_start_rc = -1
+        fix_err.call(main_site, r0=1, r1=2, stop_at={main_site + 4})
+        assert b'P0916_SI_THREAD_ERR_CREATE\n' in fix_err.files[SI_LOG_PATH]
+        assert b'P0916_SI_THREAD_OK\n' not in fix_err.files[SI_LOG_PATH]
+    else:
+        assert ('dlopen', 'libc.so.3', 0x0005) in fix.events
+        assert ('dlsym', MOCK_LIBC_HANDLE, 'pthread_create') in fix.events
+        assert ('dlsym', MOCK_LIBC_HANDLE, 'pthread_detach') in fix.events
+        assert ('pthread_detach', 777) in fix.events
+    base_live_allocs = len(fix.allocs) - len(fix.freed)
 
     # 2. Port check hook: wired USB id=14 -> falls through stock path (returns 0 since present count=0)
-    fix.arm.mem_write(dp + 0x1d0, struct.pack('<I', 0))
+    fix.arm.mem_write(dp + present_cnt_off, struct.pack('<I', 0))
     rc_wired = fix.call(port_site, r0=dp, r1=0, r2=14)
     assert rc_wired == 0
     assert b'P0916_SI_BYPASS_PORT\n' not in fix.files[SI_LOG_PATH]
@@ -543,8 +522,8 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert rc_wcp == 1
     assert b'P0916_SI_BYPASS_PORT\n' in fix.files[SI_LOG_PATH]
 
-    # 3. Prepare hook: wired id=14 -> stock; wireless id=0x5700 -> fast (CLU7 uses r5=dp, P0916 uses r6=dp)
-    dp_reg = fix.R[5] if clu7 else fix.R[6]
+    # 3. Prepare hook: wired id=14 -> stock; wireless id=0x5700 -> fast (CLU7 uses r5=dp, P0916/CLU6 uses r6=dp)
+    dp_reg = fix.R[5] if prepare_dp_reg_r5 else fix.R[6]
     prep_stock, prep_fast = cfg['prepare_stock'], cfg['prepare_fast']
     fix.arm.mem_write(dp + dp_dev_off, struct.pack('<I', 14))
     fix.call(prepare_site, extra_regs={dp_reg: dp}, stop_at={prep_stock, prep_fast})
@@ -667,7 +646,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     fix.events.clear()
     fix.enqueue_rc = 0
     assert fix.call(syms['p0916_si_enqueue_action'], r0=1) == 0
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 5b. Wired active session (active_app=0, active_dev=14) must be skipped safely
     fix.arm.mem_write(dp + dp_app_off, struct.pack('<i', 0))
@@ -680,7 +659,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     d0_fn, exec_fn = struct.unpack_from('<II', fix.arm.mem_read(vptr + 4, 8), 0)
     assert fix.call(exec_fn, r0=job) == 0
     fix.call(d0_fn, r0=job)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
     assert not any(ev[0] == 'insert_present' for ev in fix.events)
     assert b'P0916_SI_SKIP_WIRED_ACTIVE\n' in fix.files[SI_LOG_PATH]
 
@@ -698,7 +677,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     fix.call(d0_fn, r0=job)
     assert not fix.ustr_live
     assert ('insert_present', dp, 0x5700, 0x5700) in fix.events
-    assert ('update_discovered', DSI_IMPL, INST_BASE + 0x230, 1) in fix.events
+    assert ('update_discovered', DSI_IMPL, dp + discovered_off, 1) in fix.events
     assert not any(ev[0] == 'connect' for ev in fix.events)
     assert fix.inserted_names[-1] == 'Wireless CarPlay'
     assert b'P0916_SI_VIRT_INSERTED\n' in fix.files[SI_LOG_PATH]
@@ -751,7 +730,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     if clu7:
         assert bytes(fix.arm.mem_read(dp + dp_rst_off, 1)) == b'\x00', 'WCP_SI_CLEAR_RESTART_ON_REMOVE did not clear dp[0x4dc]'
     assert b'P0916_SI_VIRT_REMOVED\n' in fix.files[SI_LOG_PATH]
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 6. ProcessTNG::start() env injection hook
     def make_str(s: str) -> tuple[int, int, int]:
@@ -821,7 +800,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert active_flag_pre in fix.files and bt_rel_pre in fix.files
     assert b'P0916_SI_PROC_START_WIRED\n' in fix.files[SI_LOG_PATH]
     destroy_proc(proc_wired)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 6b. Non-dio process (gal) even with active_dev=0x5700 -> untouched, no PROC log
     fix.arm.mem_write(dp + dp_dev_off, struct.pack('<i', 0x5700))
@@ -834,7 +813,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert read_envs(proc_gal) == gal_envs
     assert bytes(fix.files[SI_LOG_PATH]) == b''
     destroy_proc(proc_gal)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 6c. Wireless (active_dev=0x5700, dio_manager) -> replaces DIO config, prepends LD_PRELOAD, clears stale ready/active/bt_release flags while preserving manual_disc, appends all 8 WCP vars, zero leaks
     fix.files['/ramdisk/p0916-btstack-trial/wcp_dev_mac.txt'] = bytearray(b'aa:bb:cc:dd:ee:ff\n')
@@ -867,7 +846,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert si_log == b'P0916_SI_PROC_WCP_ENV_OK\n', si_log
     assert b'aa:bb:cc:dd:ee:ff' not in si_log
     destroy_proc(proc_wcp)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 6d. Wireless without pre-existing LD_PRELOAD -> sets LD_PRELOAD to our hook only, idempotent, zero leaks
     no_preload_envs = [
@@ -884,7 +863,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert fix.call(proc_start_site, r0=proc_wcp_np, stop_at={proc_start_site + 4}) == 42
     assert dict(read_envs(proc_wcp_np))['LD_PRELOAD'] == '/ramdisk/p0916-btstack-trial/libp0916_wcp_hook.so'
     destroy_proc(proc_wcp_np)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 7. Stale-idle bounce in si_watcher_thread
     fix.files[SI_LOG_PATH] = bytearray()
@@ -933,7 +912,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     fix2.arm.mem_write(dp2 + dp_app_off, struct.pack('<i', -1))
     fix2.arm.mem_write(dp2 + dp_dev_off, struct.pack('<i', -1))
     fix2.files[SI_LOG_PATH] = bytearray()
-    watcher_addr = syms['si_watcher_thread']
+    watcher_addr = syms['si_watcher_thread'] if 'si_watcher_thread' in syms else syms['si_watcher_run']
 
     assert 'p0916_si_job_execute' in syms
     fix2_jobs = []
@@ -1166,7 +1145,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
         assert si_wlog5.count('P0916_SI_LATE_AIRPLAY_BOUNCE\n') == 1, si_wlog5
         assert si_wlog5.count('P0916_SI_HMI_CONNECTED\n') == 2, si_wlog5
 
-    # 8. Real device display name (<name> (WiFi)) & phone-switch refresh
+    # 8. Step 2D-1 real device display name (<name> (WiFi)) & phone-switch refresh
     def run_job_sync(f_obj: SIFixture, action: int) -> None:
         f_obj.events.clear()
         assert f_obj.call(syms['p0916_si_enqueue_action'], r0=action) == 1
@@ -1308,7 +1287,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert fix8e2.inserted_names[-1] == 'PhoneTwo (WiFi)'
     assert bytes(fix8e2.arm.mem_read(g_ins_name_va, 16)) == b'PhoneTwo (WiFi)\x00'
 
-    # 9. wired_carplay.active USB priority yield & debounced unplug recovery
+    # 9. Step 2D-2 wired_carplay.active USB priority yield & debounced unplug recovery
     g_wired_va = syms['g_wired_cp_present']
     g_started_va = syms['g_started']
     sta_ready = '/ramdisk/p0916-btstack-trial/sta.ready'
@@ -1415,7 +1394,7 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
     assert read_envs(proc9b) == stock_envs
     assert b'P0916_SI_PROC_START_WIRED\n' in fix.files[SI_LOG_PATH]
     destroy_proc(proc9b)
-    assert len(fix.allocs) == len(fix.freed)
+    assert len(fix.allocs) - len(fix.freed) == base_live_allocs
 
     # 9d. Pre-existing wcp_manual_disc.flag before wired entry MUST be preserved on wired unplug
     fix9d, dp9d = make_ready_fix()
@@ -1665,7 +1644,9 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
 
 
 def main():
-    maybe_add_emulator_path()
+    emu_dir = find_emulator()
+    if emu_dir is not None and emu_dir.is_dir():
+        sys.path.insert(0, str(emu_dir))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stock_si', nargs='?', type=Path,
                         help='stock smartphone_integrator binary (or set P0916_APPIMG)')

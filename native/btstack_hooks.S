@@ -1,3 +1,9 @@
+#include "profiles/wcp_profile.h"
+
+#ifndef WCP_BT_EIR_LEN_OFF
+#define WCP_BT_EIR_LEN_OFF 0x40c
+#endif
+
 .syntax unified
 .arm
 .text
@@ -43,7 +49,7 @@ p0916_eir_hook:
     pop {r3, r4}
     msr APSR_nzcvqg, r3
     pop {r0-r3, r12, lr}
-    strb r0, [r6, #0x40c]
+    strb r0, [r6, #WCP_BT_EIR_LEN_OFF]
     ldr pc, =p0916_stock_eir_resume
 .size p0916_eir_hook, .-p0916_eir_hook
 #endif

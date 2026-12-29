@@ -18,27 +18,28 @@
 This project implements **native wireless Apple CarPlay** on classic Audi **Harman MHI2 (NVIDIA Tegra, QNX 6.5 ARM32)** head units—reusing onboard Bluetooth, the factory Wi‑Fi access point (`uap0`), and stock `libairplay.so (210.81)`. The architecture delivers **zero-OEM-binary on-device patching, cardless cold-boot auto-start, and SHA-1 byte-exact OEM binary restoration with clean owned-file removal**, while preserving OEM wired USB CarPlay and Bluetooth audio/telephony 100%.
 
 > [!IMPORTANT]
-> **Official Release [`v1.0.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.0.0) Now Live (CN Multi-Firmware Debut)**
+> **Official Release [`v1.1.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.1.0) Now Live (Unified 4-in-1 Multi-Firmware Installer)**
 >
 > - **Full Technical Wiki & Guides**: 👉 **[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** ([中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki) · [Install & Restore](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Installation-and-Uninstall-EN) · [GEM Menu](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/GEM-Control-Menu-EN) · [Third-Party VC Hooks](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Third-Party-VC-Hooks-EN) · [FAQ](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/FAQ-EN)).
-> - **Supported in `v1.0.0`**: CN **`MHI2_CN_AU37x_P0916` (MU0916)** (plus byte-identical sibling **`MHI2_CN_AU37x_P1003`**) and CN **`MHI2_CN_AUG22_K0730` (MU0729 / `052PROD`)**. Release packages distribute **zero OEM binaries**, applying verified local deltas on-device against stock SHA-1 hashes.
-> - **Roadmap**: EU firmware support (`MHI2_ER_AU57x_K3663`, `MHI2_ER_AUG22_K3344 / K3346`, currently in experimental test builds) and CN `AU57x K1006_2` will be merged into **future official releases once field testing completes**, along with **single-package multi-firmware support (subject to practical evaluation)**. Community Forks and PRs for additional classic Tegra MHI2 firmwares are welcome!
+> - **Officially Supported in `v1.1.0` (`MHI2-Wireless-CarPlay-v1.1.0.zip`)**: CN **`MHI2_CN_AU37x_P0916` / `P1003` (MU0916)**, CN **`MHI2_CN_AUG22_K0730` (MU0729 / `052PROD`)**, EU **`MHI2_ER_AU57x_K3663` / `K3663_1` (MU1425)**, and CN **`MHI2_CN_AU57x_K1006_2` (MU1005)**. The installer uniquely routes against `CachedTrain.txt` and all three stock ELF SHA-1 hashes, distributes **zero OEM binaries**, and defaults to `ACTION.txt=INSTALL` (with a mandatory read-only pre-flight `CHECK` built in).
+> - **Roadmap**: EU `MHI2_ER_AUG22_K3344 / K3346` (MU1438) remains in experimental testing (`aug22-mu1438-test1`) awaiting first field-test logs. The repo now includes declarative **`profiles/`** and **`tools/probe_firmware.py`** to make community firmware PRs clean and non-invasive!
 > - **Firmware Requests & Community Discussions**: Need support for another classic Tegra `MHI2_*` firmware (with factory Wi‑Fi AP and wired CarPlay), want to join testing, or have general questions? Post your vehicle model and full `Train` / `MU` version in **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** (no backup files needed upfront). Please use [Issues](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues) for bug reports.
 
 ---
 
-## 1. Supported Firmwares & `v1.0.0` Downloads
+## 1. Supported Firmwares & `v1.1.0` Download
 
-| Firmware Train (MU) | Vehicle Platform | Status | `v1.0.0` Release Package |
+| Firmware Train (MU) | Vehicle Platform | Status | `v1.1.0` Unified Package |
 | :--- | :--- | :--- | :--- |
-| **`MHI2_CN_AU37x_P0916`** (MU0916)<br>Sibling **`MHI2_CN_AU37x_P1003`** (MU0916) | CN A3 / S3 / RS3 (8V) | ✅ **Officially Supported (Real-Vehicle Verified)** | `MHI2-Wireless-CarPlay-v1.0.0-P0916-P1003.zip` |
-| **`MHI2_CN_AUG22_K0730`** (MU0729 / `052PROD`) | CN B9 A4L / A5 / Q5, 4M Q7 (Classic MHI2) | ✅ **Officially Supported (Real-Vehicle Verified; excludes `053PROD`)** | `MHI2-Wireless-CarPlay-v1.0.0-K0730-052PROD.zip` |
-| **`MHI2_CN_AU57x_K1006_2`** (MU1005) | CN C7.5 A6L / A7 | 🧪 Experimental test build (separate Pre-release; pending field verification) | — |
-| **`MHI2_ER_AU57x_K3663`** (MU1425)<br>**`MHI2_ER_AUG22_K3344 / K3346`** (MU1438) | EU C7 A6/A7, EU B9 A4/A5/Q5/Q7 | 🧪 Experimental test builds (planned for next official release after testing completes) | — |
+| **`MHI2_CN_AU37x_P0916`** (MU0916)<br>Sibling **`MHI2_CN_AU37x_P1003`** (MU0916) | CN A3 / S3 / RS3 (8V) | ✅ **Officially Supported (Real-Vehicle Verified)** | `MHI2-Wireless-CarPlay-v1.1.0.zip`<br>(4-in-1 auto-routing) |
+| **`MHI2_CN_AUG22_K0730`** (MU0729 / `052PROD`) | CN B9 A4L / A5 / Q5, 4M Q7 (Classic MHI2) | ✅ **Officially Supported (Real-Vehicle Verified; excludes `053PROD`)** | Same (auto-matches `k0730_052prod`) |
+| **`MHI2_ER_AU57x_K3663` / `K3663_1`** (MU1425, HW 50 & 70) | EU C7 A6 / A7 | ✅ **Officially Supported (Real-Vehicle Verified)** | Same (auto-matches `au57x_k3663`) |
+| **`MHI2_CN_AU57x_K1006_2`** (MU1005, HW 50 & 70) | CN C7.5 A6L / A7 | ✅ **Officially Supported (Dual Real-Vehicle Verified)** | Same (auto-matches `au57x_k1006_2`) |
+| **`MHI2_ER_AUG22_K3344 / K3346`** (MU1438) | EU B9 A4 / A5 / Q5 / Q7 | 🧪 Experimental test build (`aug22-mu1438-test1`; awaiting field logs) | — |
 | Other classic Tegra `MHI2_*` firmwares | Classic Harman MHI2 (with factory Wi‑Fi AP & wired CarPlay) | 💬 Request adaptation or join testing in [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) | — |
 | Qualcomm `MHI2Q_*`, `MHIG_*`, `MST2_*`, `MH2P_*` | Non-Tegra MHI2 Platforms | ❌ **Not Supported (Different Architecture)** | — |
 
-> **Lossless In-Place Upgrade**: Users already running `v0.1.0-beta.1`, `v0.1.0-beta.2`, or `k0730-052prod-test1/test2` do **NOT** need to uninstall first—simply run `v1.0.0` `CHECK -> INSTALL`. The installer automatically migrates `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp` (preserving `.orig` stock backups, pairing data, and settings) and cleans up legacy directories and GEM entries.
+> **Lossless In-Place Upgrade & Default `ACTION.txt=INSTALL`**: Users already running `v0.1.0-beta.1`, `v0.1.0-beta.2`, `v1.0.0`, or earlier `k0730-052prod-test*` / `au57x-k3663-test1` / `au57x-k1006_2-test*` builds do **NOT** need to uninstall first—copy `v1.1.0` to the SD card and run it directly. `ACTION.txt` now defaults to `INSTALL`, which executes the full read-only `CHECK` first: it writes nothing unless `manifest.txt`, `Train`, and all 3 stock ELF SHA-1 hashes match uniquely, rolls back on any error, preserves existing `.orig` backups and pairing data, and migrates `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp` cleanly.
 
 ---
 
@@ -58,12 +59,16 @@ flowchart LR
 
 ---
 
-## 3. `v1.0.0` Highlights & Verified Capabilities
+## 3. `v1.1.0` Highlights & Verified Capabilities
 
-- **Cross-Firmware Stability & Multi-Profile Base**:
-  - Fixed `btstack` `EVM_Process` priority-1 `MoveList` race (`priority = 1 -> 2`), eliminating sporadic cold-boot `dio_manager : stopped`;
-  - Merged CN **`MHI2_CN_AUG22_K0730 (052PROD)`** (`1024×480` 30fps center display, full audio, knob control, wired switchover, cardless auto-start, clean restore) plus `uap_bss_started`-first cold-boot AP recovery;
-  - Unified user-facing branding and paths to **`MHI2 Wireless CarPlay`** / **`mhi2_wcp`** (GEM menu **`=>MHI2_WCP<=`**, `mod/mhi2_wcp/`, `/mnt/app/mhi2_wcp/`, `/mnt/ota/mhi2_wcp/`) with lossless legacy migration and dual-path `RESTORE` cleanup.
+- **What's New in `v1.1.0`**:
+  - **Unified 4-in-1 auto-routing installer**: Single archive carrying `profiles/<fw_id>/profile.tsv` (`p0916`, `k0730_052prod`, `au57x_k3663`, `au57x_k1006_2`) routed strictly by `Train` + 3× stock ELF SHA-1, persisting `/mnt/ota/mhi2_wcp/installed_profile.tsv` and displaying `Profile : <id>` in GEM `Status`; default `ACTION.txt=INSTALL` (runs full read-only `CHECK` first).
+  - **Wireless audio `/info` convergence fix**: Converged 8 `audioFormats` and aligned `audioLatencies` (`102/media=600000`), fixing missing audio stream setup on iOS 15 / iOS 16 across media, navigation, and Siri/voice.
+  - **SIM / 4G (`ecm0` / `mlan0` / `ppp0`) PF firewall coexistence**: Redirects `connectionmanager` PF configs to `/tmp/pf.*.conf` with wireless rules pre-generated, keeping onboard SIM data active without overwriting wireless rules.
+  - **Factory bare `Channel=0` single-shot boot Wi-Fi AP self-heal**: When `uaputl.cfg` has bare `Channel=0` and live SSID mismatches, triggers a single-shot 20 MHz ACS heal (`Channel=0,1`, fallback `Channel=6`) and refreshes the live channel (fixed channel `1 / 6 / 11` in GEM + cold reboot is still recommended).
+  - **Unified `btstack` stability across all 4 profiles**: `priority=2` scheduler fix plus early pre-auth RFCOMM disconnect auto-retry (up to 2 retries, `6 s -> 16 s` backoff).
+  - **Unified QNX symlink-safe `ensure_dir()`**: Fixes QNX minimal `mkdir -p` returning non-zero on existing symlinked directories such as `/tmp`.
+  - **Compatibility & pairing notes**: Hardware MFi chip is required (retrofitted units without hardware MFi cannot authenticate); pair via iPhone `Settings -> Bluetooth` first rather than iPhone's CarPlay menu to keep native Bluetooth toggles intact; **known conflict**: `libcarplay_cluster.so` (`mib2h-cluster-map` / `altscreen111-gen2`) conflicts with wireless CarPlay (black screen / immediate disconnect) — remove residual `LD_PRELOAD` and `ALTSCREEN111_*` entries from `/etc/eso/production/smartphone_integrator.json` and cold-reboot MMI first.
 - **Cardless Auto-Start, Safeguards & Tooling**:
   - Three thin service wrappers + three anti-brick guards (SWDL auto-bypass, `mhi2_wcp_disable` removable-media bypass, missing-payload fallback), `~2%` steady-state `/ramdisk` usage, and SHA-1 byte-exact OEM restoration;
   - **Opt-in incremental crash core grab (off by default)**: Regular `Export Logs` never includes core dumps; placing `MHI2_WCP_GRAB_CORES.TXT` on SD root before `Export Logs` copies only new allowlisted cores against the install baseline into `MHI2_WCP_CORES/grab-NN/` (with `DO_NOT_UPLOAD_PUBLICLY.txt`) and removes the trigger;
@@ -98,10 +103,11 @@ This repository contains **zero Audi/VW/Harman OEM binaries, firmware images, or
 
 | Directory / File | Description |
 | :--- | :--- |
-| `native/` | Complete native C / ARM32 ASM extension source & `native/profiles/` multi-firmware linker scripts/offset headers (`btstack` lifecycle & iAP2 handover, `smartphone_integrator` graft & wired yield, `libp0916_wcp_hook.so` AirPlay `210.81` / HAP / audio / altscreen / VC bus, and standalone QNX tools `wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch`) |
+| `profiles/` | Declarative single-source-of-truth firmware profiles (`_schema.json` + 4 `profiles/<fw_id>/profile.json` files) generating `.h` / `.ld` at build time for clean community firmware PRs |
+| `native/` | Complete native C / ARM32 ASM extension source & unified `native/profiles/wcp_profile.h` entrypoint (`btstack` lifecycle & iAP2 handover, `smartphone_integrator` graft & wired yield, `libp0916_wcp_hook.so` AirPlay `210.81` / HAP / audio / altscreen / VC bus, and standalone QNX tools `wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch`) |
 | `native/third_party/` | Compliant third-party codecs: `faad2/` (FAAD2 `2.11.4` AAC-LC fixed-point subset, GPL-2.0-or-later) and `opus/` (libopus `1.5.x`, BSD-3-Clause) |
-| `mib/wcp-installer/` | M.I.B. entrypoint `custom.sh`, transactional on-device patch installer `wcp_installer.sh`, 3 thin service wrappers, runtime daemon (with `hooks.d/` dispatch), standalone GEM control menu (`y_mhi2_wcp.esd` + 5 scripts), and release guides `release/README*.txt` |
-| `tools/` | Multi-firmware registry `wcp_profiles.py`, QNX ARM32 cross-build scripts (`build_*.py`), offline read-only ELF/EFS auditors (`verify.py` / `p0916_*.py`), bundle stager & five-gate packager (`stage_wcp_installer.py` / `package_prerelease.py`), host & Unicorn ARM32 regression tests (`test_*.py`), and synthetic audio test fixtures (`tools/fixtures/`) |
+| `mib/wcp-installer/` | M.I.B. entrypoint `custom.sh`, auto-routing transactional patch installer `wcp_installer.sh`, 3 thin service wrappers, runtime daemon (with `hooks.d/` dispatch), standalone GEM control menu (`y_mhi2_wcp.esd` + 5 scripts), and unified release guide `release/README.txt` |
+| `tools/` | Declarative profile loader/validator/codegen `wcp_profiles.py`, offline firmware draft auditor `probe_firmware.py`, QNX ARM32 cross-build scripts (`build_*.py`), read-only ELF/EFS auditors (`verify.py` / `p0916_*.py`), bundle stager & five-gate packager (`stage_wcp_installer.py` / `package_prerelease.py`), host & Unicorn ARM32 regression tests (`test_*.py`), and synthetic audio test fixtures (`tools/fixtures/`) |
 | `LICENSE` / `THIRD_PARTY_NOTICES.txt` | Full GNU GPLv3 license text plus third-party codec, patent, and trademark notices |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN)** | Bilingual technical implementation docs, installation & restore guides, GEM reference, and third-party VC hooks convention |
 
@@ -113,8 +119,12 @@ This repository contains **zero Audi/VW/Harman OEM binaries, firmware images, or
 - **Python 3.12 + Unicorn (`pip install unicorn` or `PYTHONPATH`)** + **POSIX `sh`** (for ARM32 strict-alignment `SCTLR.A=1` emulation and simulated-root installer tests).
 
 ```sh
-# Target profile: p0916 or k0730_052prod
+# Target profile: p0916 / k0730_052prod / au57x_k3663 / au57x_k1006_2
 PROFILE=p0916
+
+# 0. Optional: draft a profile.json from a new stock backup or validate existing profiles
+python3 tools/probe_firmware.py "$P0916_APPIMG" --id my_new_fw --out draft.json
+python3 tools/test_wcp_profiles.py
 
 # 1. Build libp0916_wcp_hook.so and standalone QNX tools (outputs to WCP_BUILD_DIR or local/)
 python3 tools/build_wcp_hook_so.py --profile "$PROFILE"
@@ -127,14 +137,14 @@ python3 tools/build_si_wireless_candidate.py "$P0916_APPIMG/eso/bin/apps/smartph
 python3 tools/build_cm_nosim_candidate.py "$P0916_APPIMG/eso/bin/apps/connectionmanager" --profile "$PROFILE" --out local/connectionmanager.patched
 python3 tools/build_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
 
-# 3. Stage installer, run offline regressions, or run the five-gate release packager
-python3 tools/stage_wcp_installer.py --profile "$PROFILE" --out dist/mhi2_wcp
+# 3. Stage bundle, run offline regressions, or build the unified 4-in-1 five-gate release ZIP
+python3 tools/stage_wcp_installer.py --profiles all --out dist/mhi2_wcp
 python3 tools/test_wcp_audio_relay.py
 python3 tools/test_wcp_crypto_and_pairing.py
 python3 tools/test_wcp_iap_channel.py
 python3 tools/test_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
-python3 tools/test_wcp_installer_offline.py "$P0916_APPIMG" --profile "$PROFILE"
-python3 tools/package_prerelease.py --profile "$PROFILE" --version v1.0.0 --app-image "$P0916_APPIMG" --out dist/release.zip
+python3 tools/test_wcp_installer_offline.py --profiles all
+python3 tools/package_prerelease.py --profiles p0916,k0730_052prod,au57x_k3663,au57x_k1006_2 --version v1.1.0 --out dist/MHI2-Wireless-CarPlay-v1.1.0.zip
 ```
 
 ---

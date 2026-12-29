@@ -7,6 +7,14 @@ fi
 export LC_ALL PATH
 
 WCP_ROOT=${WCP_ROOT:-}
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 echo '=== MHI2 Wireless CarPlay - Clear Pairing ==='
 echo 'Running: checking existing pairing store ...'
 pair_dir="${WCP_ROOT}/mnt/ota/mhi2_wcp/pair"
@@ -33,9 +41,9 @@ echo 'Running: backing up to SD (if inserted) and clearing ...'
 if [ "$has_pair_files" = yes ] && [ -n "$sd_dir" ]; then
     bak_root="$sd_dir/MHI2_WCP_PAIR_BAK"
     if [ ! -d "$bak_root" ]; then
-        mkdir -p "$bak_root" 2>/dev/null || {
+        ensure_dir "$bak_root" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$bak_root" 2>/dev/null || :
+            ensure_dir "$bak_root" || :
         }
     fi
     if [ -d "$bak_root" ]; then
@@ -52,7 +60,7 @@ if [ "$has_pair_files" = yes ] && [ -n "$sd_dir" ]; then
             fi
             n=$((n + 1))
         done
-        if [ -n "$bak_dir" ] && mkdir -p "$bak_dir" 2>/dev/null; then
+        if [ -n "$bak_dir" ] && ensure_dir "$bak_dir"; then
             for pf in "$pair_dir/pairing_id.txt" "$pair_dir/last_bt_peer.bin" "$pair_dir/LAST_BT_PEER.BIN" "$pair_dir/identity.v1" "$pair_dir/IDENTITY.V1" "$pair_dir"/peer-* "$pair_dir"/PEER-*; do
                 [ -f "$pf" ] && [ -s "$pf" ] || continue
                 pbn=${pf##*/}

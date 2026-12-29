@@ -18,6 +18,21 @@ echo 'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
 echo 'Running: checking system status ...'
 echo '----------------------------------------'
 
+if [ -r "$ota_base/installed_profile.tsv" ]; then
+    inst_pid=$(awk -F '\t' '
+        $1 == "profile_id" && NF == 2 {
+            v = $2
+            sub(/\r$/, "", v)
+            if (v ~ /^[a-z][a-z0-9_]*$/ && length(v) <= 48) {
+                print v
+            }
+            exit
+        }' "$ota_base/installed_profile.tsv" 2>/dev/null)
+    if [ -n "$inst_pid" ]; then
+        echo "Profile       : $inst_pid"
+    fi
+fi
+
 mode_flag=enabled
 if [ -e "$ota_base/disabled" ] || [ -e "$app_base/disabled" ] || \
    [ -e "${WCP_ROOT}/mnt/ota/p0916_wcp/disabled" ] || [ -e "${WCP_ROOT}/mnt/app/p0916_wcp/disabled" ]; then
@@ -106,6 +121,32 @@ if [ -r "$ram/wifi_psk.src" ]; then
     fi
 fi
 echo "Wi-Fi PSK src : $psk_src"
+if [ -r "$ram/wifi_ap_acs.state" ] && [ -s "$ram/wifi_ap_acs.state" ]; then
+    acs_parsed=$(awk '
+        NR == 1 {
+            sub(/\r$/, "")
+            st = $1
+            mode = "unknown"
+            ch = "unknown"
+            for (i = 2; i <= NF; i++) {
+                if (substr($i, 1, 5) == "mode=") mode = substr($i, 6)
+                else if (substr($i, 1, 3) == "ch=") ch = substr($i, 4)
+            }
+            print st " " mode " " ch
+            exit
+        }' "$ram/wifi_ap_acs.state" 2>/dev/null)
+    acs_st=${acs_parsed%% *}
+    acs_rest=${acs_parsed#* }
+    acs_mode=${acs_rest%% *}
+    acs_ch=${acs_rest#* }
+    if [ "$acs_st" = ok ]; then
+        echo "Wi-Fi AP heal : ok (mode=${acs_mode:-unknown} ch=${acs_ch:-unknown})"
+        echo 'Wi-Fi AP tip  : Set fixed ch 1/6/11 in GEM to avoid relapse.'
+    else
+        echo "Wi-Fi AP heal : WARN auto-ch=0 failed (ch=${acs_ch:-unknown})"
+        echo 'Wi-Fi AP tip  : Set fixed ch 1/6/11 in GEM and reboot MMI.'
+    fi
+fi
 echo '----------------------------------------'
 echo '[DONE] Status check complete. Press BACK to exit.'
 exit 0

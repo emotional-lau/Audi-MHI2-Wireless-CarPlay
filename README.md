@@ -18,27 +18,28 @@
 本项目面向奥迪经典 **Harman MHI2（NVIDIA Tegra，QNX 6.5 ARM32）** 车机平台，复用车载蓝牙、车载 Wi‑Fi 热点（`uap0`）与原厂 `libairplay.so (210.81)` 实现原生无线 Apple CarPlay——支持**零原厂二进制车机端现场打补丁、拔卡冷启动开机自启、按 SHA-1 逐字节还原原厂核心程序并清理全部自有文件与菜单项**，同时 `100%` 保留原厂有线 USB CarPlay 与原厂蓝牙通话/音频通路。
 
 > [!IMPORTANT]
-> **正式版 [`v1.0.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.0.0) 现已发布（CN 国行多固件首发）**
+> **正式版 [`v1.1.0`](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/releases/tag/v1.1.0) 现已发布（4 合 1 统一多固件安装器）**
 >
 > - **完整技术实现与使用手册**：👉 **[点击查看中文 Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)**（[English Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Home-EN) · [安装与原厂还原](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Installation-and-Uninstall) · [GEM 绿菜单](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/GEM-Control-Menu) · [第三方 VC 扩展钩子](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/Third-Party-VC-Hooks) · [常见问题 FAQ](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki/FAQ)）。
-> - **本版正式支持固件**：国行 **`MHI2_CN_AU37x_P0916`（MU0916）**（含逐字节同源白名单 **`MHI2_CN_AU37x_P1003`**）与国行 **`MHI2_CN_AUG22_K0730`（MU0729 / `052PROD`）**，安装包严格遵循**零原厂二进制分发**原则，全部补丁均在车机端核验原厂 SHA-1 后现场合成。
-> - **后续版本规划**：EU 欧版固件（如 `MHI2_ER_AU57x_K3663`、`MHI2_ER_AUG22_K3344 / K3346`，当前实验测试中）及国行 `AU57x K1006_2` 测试版**待社区实车测试结束后将在后续正式版本中加入**；**单一包多固件支持**也将随后续版本**视实际情况而定**评估加入。欢迎社区开发者 Fork 或提交 PR 共同适配更多经典 Tegra MHI2 固件！
+> - **本版统一安装包（`MHI2-Wireless-CarPlay-v1.1.0.zip`）正式支持 4 套经实车验证的固件**：国行 **`MHI2_CN_AU37x_P0916` / `P1003`（MU0916）**、国行 **`MHI2_CN_AUG22_K0730`（MU0729 / `052PROD`）**、欧版 **`MHI2_ER_AU57x_K3663` / `K3663_1`（MU1425）** 与国行 **`MHI2_CN_AU57x_K1006_2`（MU1005）**。安装器在车机端按 `CachedTrain.txt` 与三份原厂核心程序 SHA-1 自动唯一路由，严格遵循**零原厂二进制分发**原则，默认 `ACTION.txt=INSTALL`（内置完整只读预检 `CHECK` 硬锁）。
+> - **后续版本规划**：欧版 `MHI2_ER_AUG22_K3344 / K3346`（MU1438）目前保留独立实验测试包（`aug22-mu1438-test1`），待社区首车实测回传后合入后续正式版。仓库已提供声明式 **`profiles/`** 接口与 **`tools/probe_firmware.py`** 离线预检脚本，欢迎社区开发者 Fork 或提交 PR 共同适配更多经典 Tegra MHI2 固件！
 > - **其他固件适配与社区交流**：如需其他经典 Tegra `MHI2_*` 固件适配、参与测试或日常交流，欢迎前往 **[GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions)** 留言车型与完整 `Train` / `MU` 版本号（暂无需公开上传任何备份文件）；Bug 反馈请提交至 [Issues](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/issues)。
 
 ---
 
-## 一、支持固件与 `v1.0.0` 下载对照表
+## 一、支持固件与 `v1.1.0` 下载对照表
 
-| 固件 Train（MU） | 车型平台 | 当前状态 | `v1.0.0` 安装包文件名 |
+| 固件 Train（MU） | 车型平台 | 当前状态 | `v1.1.0` 统一安装包 |
 | :--- | :--- | :--- | :--- |
-| **`MHI2_CN_AU37x_P0916`**（MU0916）<br>同源白名单 **`MHI2_CN_AU37x_P1003`**（MU0916） | 国行 A3 / S3 / RS3（8V） | ✅ **正式支持（实车全线验收）** | `MHI2-Wireless-CarPlay-v1.0.0-P0916-P1003.zip` |
-| **`MHI2_CN_AUG22_K0730`**（MU0729 / `052PROD`） | 国行 B9 A4L / A5 / Q5、4M Q7（经典 MHI2） | ✅ **正式支持（实车点亮验收；不含 `053PROD`）** | `MHI2-Wireless-CarPlay-v1.0.0-K0730-052PROD.zip` |
-| **`MHI2_CN_AU57x_K1006_2`**（MU1005） | 国行 C7.5 A6L / A7 | 🧪 实验测试中（见独立 Pre-release，待测试收口后合入） | — |
-| **`MHI2_ER_AU57x_K3663`**（MU1425）<br>**`MHI2_ER_AUG22_K3344 / K3346`**（MU1438） | 欧版 C7 A6/A7、欧版 B9 A4/A5/Q5/Q7 | 🧪 实验测试中（待测试结束后于后续正式版加入 EU 支持） | — |
+| **`MHI2_CN_AU37x_P0916`**（MU0916）<br>同源白名单 **`MHI2_CN_AU37x_P1003`**（MU0916） | 国行 A3 / S3 / RS3（8V） | ✅ **正式支持（实车全线验收）** | <br>`MHI2-Wireless-CarPlay-v1.1.0.zip`<br>（4 合 1 自动精准路由） |
+| **`MHI2_CN_AUG22_K0730`**（MU0729 / `052PROD`） | 国行 B9 A4L / A5 / Q5、4M Q7（经典 MHI2） | ✅ **正式支持（实车验证；不含 `053PROD`）** | 同上（单包自动匹配 `k0730_052prod`） |
+| **`MHI2_ER_AU57x_K3663` / `K3663_1`**（MU1425，HW 50 & 70） | 欧版 C7 A6 / A7 | ✅ **正式支持（实车验证）** | 同上（单包自动匹配 `au57x_k3663`） |
+| **`MHI2_CN_AU57x_K1006_2`**（MU1005，HW 50 & 70） | 国行 C7.5 A6L / A7 | ✅ **正式支持（双车友实车验证转正）** | 同上（单包自动匹配 `au57x_k1006_2`） |
+| **`MHI2_ER_AUG22_K3344 / K3346`**（MU1438） | 欧版 B9 A4 / A5 / Q5 / Q7 | 🧪 实验测试中（见 `aug22-mu1438-test1` Pre-release，待首车回传） | — |
 | 其他经典 Tegra `MHI2_*` 固件 | 经典 Harman MHI2（需带原厂 Wi‑Fi 热点与有线 CarPlay） | 💬 欢迎前往 [GitHub Discussions](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/discussions) 登记车型与 `Train` 申请适配 | — |
 | 高通 `MHI2Q_*`、`MHIG_*`、`MST2_*`、`MH2P_*` | 非经典 Tegra MHI2 平台 | ❌ **不支持（架构不同）** | — |
 
-> **零成本平滑升级**：此前已安装 `v0.1.0-beta.1`、`v0.1.0-beta.2` 或 `k0730-052prod-test1/test2` 的车主**无需先卸载还原**，直接运行 `v1.0.0` 的 `CHECK -> INSTALL` 即可自动完成 `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp` 无损迁移（保留原有 `.orig` 备份、配对与开关状态）并自动清理旧目录与旧绿菜单文件。
+> **零成本平滑升级与默认 `ACTION.txt=INSTALL`**：此前已安装 `v0.1.0-beta.1`、`v0.1.0-beta.2`、`v1.0.0` 或既往 `k0730-052prod-test*` / `au57x-k3663-test1` / `au57x-k1006_2-test*` 的车主**无需先卸载还原**，直接覆盖 SD 卡文件并运行 `v1.1.0` 即可。本版默认 `ACTION.txt=INSTALL`，其首行内置完整的只读预检（`CHECK`）——仅当 `manifest.txt` 完整性、固件 `Train` 与三份原厂核心程序 SHA-1 唯一命中全部通过后才会写盘（未命中或冲突零写盘，中途异常自动回滚），同时保留旧 `.orig` 备份与配对数据并自动无损迁移 `/mnt/ota/p0916_wcp -> /mnt/ota/mhi2_wcp`。
 
 ---
 
@@ -58,12 +59,16 @@ flowchart LR
 
 ---
 
-## 三、`v1.0.0` 核心能力与更新亮点
+## 三、`v1.1.0` 核心更新亮点与已验证能力
 
-- **全平台核心稳定性与多固件底座**：
-  - 修复 `btstack` `EVM_Process` 优先级 1 `MoveList` 竞态崩溃（`priority = 1 -> 2`），消除偶发冷启 `dio_manager : stopped`；
-  - 正式合并国行 **`MHI2_CN_AUG22_K0730 (052PROD)`** 完整多固件 Profile 支持（中控 `1024×480` 30fps 主屏、全路音频、旋钮、有线切换、脱卡自启与无痕还原），并带入 `uap_bss_started` 优先热点冷启恢复逻辑；
-  - 统一品牌与车机/SD 卡路径为 **`MHI2 Wireless CarPlay`** / **`mhi2_wcp`**（GEM 绿菜单 **`=>MHI2_WCP<=`**、`mod/mhi2_wcp/`、`/mnt/app/mhi2_wcp/`、`/mnt/ota/mhi2_wcp/`），提供旧版无损原地迁移与双路径回退清理。
+- **`v1.1.0` 重点更新**：
+  - **4 合 1 统一多固件自动路由安装器**：单包内置 `profiles/<fw_id>/profile.tsv`（`p0916`、`k0730_052prod`、`au57x_k3663`、`au57x_k1006_2`），按 `Train` 与三份原厂 ELF SHA-1 唯一命中路由，装机落盘 `/mnt/ota/mhi2_wcp/installed_profile.tsv` 并在 GEM `Status` 页只读显示 `Profile : <id>`；默认 `ACTION.txt=INSTALL`（首行自动运行完整只读 `CHECK`）。
+  - **无线音频 `/info` 能力表收敛修复**：收敛 8 项 `audioFormats` 并对齐 `audioLatencies`（维持 `102/media=600000`），解决 iOS 15 / iOS 16 主屏点亮但未发起音频流建连、声音仅走手机外放的问题（媒体、导航、Siri/通话三路均已实车通过）。
+  - **SIM 卡 / 4G 外网（`ecm0` / `mlan0` / `ppp0`）PF 防火墙共存**：重定向 `connectionmanager` 防火墙配置至 `/tmp/pf.*.conf` 并预生成含无线放行规则的 4 份配置，保留车机 SIM 车联网且不覆写无线规则。
+  - **原厂裸 `Channel=0` 热点单次开机自愈**：当检测到 `uaputl.cfg` 裸写 `Channel=0` 且实时 SSID 未匹配时，以单次开机熔断切换 `Channel=0,1` 触发 20 MHz ACS（失败回退信道 6）并实时刷新信道（仍建议固定为 `1 / 6 / 11` 并冷重启 MMI）。
+  - **`btstack` 稳定性全系对齐**：统一补齐全部 4 套配置的 `priority=2` 调度修复，并新增鉴权前早期 RFCOMM 秒断自动重试（最多 2 次，退避 `6 s -> 16 s`）。
+  - **统一 QNX 符号链接目录防护（`ensure_dir()`）**：修复 QNX 精简 `mkdir -p` 在已存在符号链接目录（如 `/tmp`）上返回非零导致的回退问题。
+  - **兼容性与配对提示**：主机需具备硬件 MFi 鉴权芯片（后装缺失硬件 MFi 的主机无法完成鉴权）；建议优先通过 iPhone「设置 -> 蓝牙」完成经典蓝牙配对（避免直接从「CarPlay 车载」入口配对丢失原厂蓝牙开关）；**已知底层冲突**：`libcarplay_cluster.so`（`mib2h-cluster-map` / `altscreen111-gen2`）与本项目冲突（致黑屏或秒断），安装前须清理 `/etc/eso/production/smartphone_integrator.json` 中残留的 `LD_PRELOAD` 与 `ALTSCREEN111_*` 并冷重启 MMI。
 - **脱卡自启、防砖护栏与运维工具链**：
   - 三业务薄包装 + 三道防砖护栏（SWDL 自动旁路、`mhi2_wcp_disable` 外插应急禁用、缺失自降级），`/ramdisk` 稳态占用约 **`~2%`**，支持按 SHA-1 逐字节还原三份原厂程序并清理全部自有文件与 GEM 菜单；
   - **按需增量抓取崩溃核心转储（默认关闭）**：常规 `Export Logs` 严禁混入 core dump；仅当 SD 根目录存在 `MHI2_WCP_GRAB_CORES.TXT` 时才对比装机基线按白名单增量拷出新增 core 至 `MHI2_WCP_CORES/grab-NN/`（附 `DO_NOT_UPLOAD_PUBLICLY.txt` 警示）并自动删触发文件；
@@ -98,10 +103,11 @@ flowchart LR
 
 | 目录 / 文件 | 说明 |
 | :--- | :--- |
-| `native/` | 全部原生 C / ARM32 汇编扩展源码与 `native/profiles/` 多固件链接脚本/偏移头文件（`btstack` 蓝牙生命周期与 iAP2 交接、`smartphone_integrator` 无线挂接与有线避让、`libp0916_wcp_hook.so` AirPlay `210.81` / HAP / 音频 / 副屏 / VC 总线、`wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch` 独立 QNX 工具） |
+| `profiles/` | 声明式固件 Profile 单一事实源（`_schema.json` + 4 套 `profiles/<fw_id>/profile.json`），构建时自动派生 `.h` / `.ld`，方便社区 PR 新增固件零侵入核心源码 |
+| `native/` | 全部原生 C / ARM32 汇编扩展源码与 `native/profiles/wcp_profile.h` 统一入口（`btstack` 蓝牙生命周期与 iAP2 交接、`smartphone_integrator` 无线挂接与有线避让、`libp0916_wcp_hook.so` AirPlay `210.81` / HAP / 音频 / 副屏 / VC 总线、`wcp_wifi_cfg` / `wcp_mfi_*` / `wcp_patch` 独立 QNX 工具） |
 | `native/third_party/` | 第三方开源音频编解码器：`faad2/`（FAAD2 `2.11.4` AAC-LC 定点解码子集，GPL-2.0-or-later）与 `opus/`（libopus `1.5.x`，BSD-3-Clause） |
-| `mib/wcp-installer/` | M.I.B. 入口 `custom.sh`、原子化现场补丁安装器 `wcp_installer.sh`、3 业务薄 Wrapper、运行时守护脚本（含 `hooks.d/` 派发）、GEM 绿菜单控制页（`y_mhi2_wcp.esd` + 5 个菜单脚本）及各固件发布说明 `release/README*.txt` |
-| `tools/` | 多固件注册表 `wcp_profiles.py`、QNX ARM32 交叉构建脚本（`build_*.py`）、离线原厂 ELF/EFS 只读审计工具（`verify.py` / `p0916_*.py`）、安装器打包器（`stage_wcp_installer.py` / 五门禁发布封包器 `package_prerelease.py`）、主机单测与 Unicorn ARM32 回归套件（`test_*.py`）及纯数学合成音频测试夹具（`tools/fixtures/`） |
+| `mib/wcp-installer/` | M.I.B. 入口 `custom.sh`、多固件自动路由现场补丁安装器 `wcp_installer.sh`、3 业务薄 Wrapper、运行时守护脚本（含 `hooks.d/` 派发）、GEM 绿菜单控制页（`y_mhi2_wcp.esd` + 5 个菜单脚本）及统一发布说明 `release/README.txt` |
+| `tools/` | 声明式 Profile 加载/校验/代码生成器 `wcp_profiles.py`、新固件离线预检与草稿生成脚本 `probe_firmware.py`、QNX ARM32 交叉构建脚本（`build_*.py`）、离线原厂 ELF/EFS 只读审计工具（`verify.py` / `p0916_*.py`）、安装器打包器（`stage_wcp_installer.py` / 五门禁发布封包器 `package_prerelease.py`）、主机单测与 Unicorn ARM32 回归套件（`test_*.py`）及纯数学合成音频测试夹具（`tools/fixtures/`） |
 | `LICENSE` / `THIRD_PARTY_NOTICES.txt` | GNU GPLv3 完整许可证全文，以及第三方开源组件版权、专利与商标声明 |
 | **[GitHub Wiki](https://github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay/wiki)** | 中英双语技术实现文档、安装手册、GEM 指南与第三方 VC 扩展钩子约定 |
 
@@ -115,8 +121,12 @@ flowchart LR
 - **Python 3.12 + Unicorn (`pip install unicorn` 或设置 `PYTHONPATH`)** + **POSIX `sh`**（用于运行 ARM32 严格对齐 `SCTLR.A=1` 仿真与安装器模拟根目录回归）。
 
 ```sh
-# 选用目标 profile：p0916 或 k0730_052prod
+# 选用目标 profile：p0916 / k0730_052prod / au57x_k3663 / au57x_k1006_2
 PROFILE=p0916
+
+# 0. 可选：为新固件生成 profile.json 草稿，或校验现有声明式 Profile
+python3 tools/probe_firmware.py "$P0916_APPIMG" --id my_new_fw --out draft.json
+python3 tools/test_wcp_profiles.py
 
 # 1. 构建 libp0916_wcp_hook.so 与独立 QNX 工具（输出至 WCP_BUILD_DIR 或 local/）
 python3 tools/build_wcp_hook_so.py --profile "$PROFILE"
@@ -129,14 +139,14 @@ python3 tools/build_si_wireless_candidate.py "$P0916_APPIMG/eso/bin/apps/smartph
 python3 tools/build_cm_nosim_candidate.py "$P0916_APPIMG/eso/bin/apps/connectionmanager" --profile "$PROFILE" --out local/connectionmanager.patched
 python3 tools/build_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
 
-# 3. 暂存安装包、运行核心离线回归或执行五门禁封包
-python3 tools/stage_wcp_installer.py --profile "$PROFILE" --out dist/mhi2_wcp
+# 3. 暂存单/多固件安装包、运行离线回归，或执行五门禁封包（4 合 1 正式包）
+python3 tools/stage_wcp_installer.py --profiles all --out dist/mhi2_wcp
 python3 tools/test_wcp_audio_relay.py
 python3 tools/test_wcp_crypto_and_pairing.py
 python3 tools/test_wcp_iap_channel.py
 python3 tools/test_wcp_patch.py "$P0916_APPIMG" --profile "$PROFILE"
-python3 tools/test_wcp_installer_offline.py "$P0916_APPIMG" --profile "$PROFILE"
-python3 tools/package_prerelease.py --profile "$PROFILE" --version v1.0.0 --app-image "$P0916_APPIMG" --out dist/release.zip
+python3 tools/test_wcp_installer_offline.py --profiles all
+python3 tools/package_prerelease.py --profiles p0916,k0730_052prod,au57x_k3663,au57x_k1006_2 --version v1.1.0 --out dist/MHI2-Wireless-CarPlay-v1.1.0.zip
 ```
 
 ---

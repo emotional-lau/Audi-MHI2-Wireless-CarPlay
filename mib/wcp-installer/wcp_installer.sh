@@ -8,16 +8,21 @@ export LC_ALL PATH
 unset LD_PRELOAD
 
 WCP_ROOT=${WCP_ROOT:-}
-ALLOWED_TRAINS='MHI2_CN_AU37x_P0916 MHI2_CN_AU37x_P1003'
-
-STOCK_SHA_btstack=d66bb2b5995a0034953f3b7f514c97a1bb0ec6d8
-STOCK_SHA_smartphone_integrator=53d46e8e033e6526f2081f7110fc0ae76bc11752
-STOCK_SHA_connectionmanager=34ba56a1f48400f2bb5a9421d16c19422d6a1df3
-TARGET_SHA_btstack=f074a1e251dcdd73f83314d88fc077fef5591a76
-TARGET_SHA_smartphone_integrator=ed5f832710f3578961a58a501c45ac4595a2baed
-TARGET_SHA_connectionmanager=dfb98db910e4e78152032bf5f07fecdf37b8dcfb
 # Replaced by stage_wcp_installer.py after validating all approved inputs.
 EXPECTED_MANIFEST_SHA1=UNSTAGED
+
+ACTIVE_PROFILE_ID=
+ACTIVE_PROFILE_NAME=
+ACTIVE_PROFILE_DIR=
+ACTIVE_ALLOWED_TRAINS=
+ACTIVE_MATCHED_TRAIN=
+ACTIVE_TRAIN_FILE=
+STOCK_SHA_btstack=
+STOCK_SHA_smartphone_integrator=
+STOCK_SHA_connectionmanager=
+TARGET_SHA_btstack=
+TARGET_SHA_smartphone_integrator=
+TARGET_SHA_connectionmanager=
 
 APP_BIN_DIR="${WCP_ROOT}/mnt/app/eso/bin/apps"
 ENGDEFS_DIR="${WCP_ROOT}/mnt/app/eso/hmi/engdefs"
@@ -28,6 +33,7 @@ APP_OWNED="${WCP_ROOT}/mnt/app/mhi2_wcp"
 APP_LEGACY="${WCP_ROOT}/mnt/app/p0916_wcp"
 OTA_OWNED="${WCP_ROOT}/mnt/ota/mhi2_wcp"
 OTA_LEGACY="${WCP_ROOT}/mnt/ota/p0916_wcp"
+INSTALLED_PROFILE_FILE="${OTA_OWNED}/installed_profile.tsv"
 RAM_DIR="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 LOCK_FILE="${WCP_ROOT}/ramdisk/p0916-wcp-installer.lock.pid"
 
@@ -83,14 +89,22 @@ if [ -z "$sd_dir" ]; then
     done
 fi
 
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 log_file=
 init_sd_log() {
     [ -n "$sd_dir" ] && [ -d "$sd_dir" ] || return 0
     diag_dir="$sd_dir/MHI2_WCP_DIAG"
     if [ ! -d "$diag_dir" ]; then
-        mkdir -p "$diag_dir" 2>/dev/null || {
+        ensure_dir "$diag_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$diag_dir" 2>/dev/null || return 0
+            ensure_dir "$diag_dir" || return 0
         }
     fi
     idx=1
@@ -132,7 +146,7 @@ safe_rm_owned_dir() {
 }
 
 acquire_lock() {
-    mkdir -p "${WCP_ROOT}/ramdisk" 2>/dev/null || return 1
+    ensure_dir "${WCP_ROOT}/ramdisk" || return 1
     if (set -C; echo "$$" > "$LOCK_FILE") 2>/dev/null; then
         return 0
     fi
@@ -258,21 +272,95 @@ ensure_ota_rw() {
     fi
 }
 
-check_firmware_lock() {
-    train_match=missing
-    for tf in "${WCP_ROOT}/net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt" "${WCP_ROOT}/mnt/efs-persist/SWDL/CachedTrain.txt"; do
-        if [ -r "$tf" ]; then
-            for cand_train in $ALLOWED_TRAINS; do
-                if grep -Fq "$cand_train" "$tf" 2>/dev/null; then
-                    train_match=yes
-                    log_msg "Firmware train lock : PASS ($cand_train in $tf)"
+validate_profile_tsv() {
+    vpt_file=$1
+    vpt_expected_pid=$2
+    [ -r "$vpt_file" ] && [ -s "$vpt_file" ] || return 1
+    awk -F '\t' -v exp_pid="$vpt_expected_pid" '
+        BEGIN {
+            req["profile_id"] = 1
+            req["display_name"] = 1
+            req["allowed_trains"] = 1
+            req["stock_sha_btstack"] = 1
+            req["stock_sha_smartphone_integrator"] = 1
+            req["stock_sha_connectionmanager"] = 1
+            req["target_sha_btstack"] = 1
+            req["target_sha_smartphone_integrator"] = 1
+            req["target_sha_connectionmanager"] = 1
+            bad = 0
+            count = 0
+        }
+        {
+            if ($0 ~ /\r/ || NF != 2) { bad = 1; exit }
+            k = $1
+            v = $2
+            if (!(k in req) || seen[k]++) { bad = 1; exit }
+            if (v == "" || v !~ /^[ -~]+$/) { bad = 1; exit }
+            if (k == "profile_id") {
+                if (v !~ /^[a-z][a-z0-9_]*$/ || length(v) > 48) { bad = 1; exit }
+                if (exp_pid != "" && v != exp_pid) { bad = 1; exit }
+            } else if (k == "allowed_trains") {
+                if (v !~ /^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$/) { bad = 1; exit }
+            } else if (k ~ /^(stock|target)_sha_/) {
+                if (length(v) != 40 || v !~ /^[0-9a-f]+$/) { bad = 1; exit }
+            }
+            count++
+        }
+        END {
+            if (bad || count != 9) exit 1
+            exit 0
+        }' "$vpt_file"
+}
+
+tsv_get_field() {
+    awk -F '\t' -v want="$2" '
+        $1 == want && NF == 2 {
+            print $2
+            found = 1
+            exit
+        }
+        END { exit found ? 0 : 1 }' "$1"
+}
+
+read_device_train_info() {
+    device_train_status=missing
+    device_train_file=
+    device_train_raw=
+    for rdt_tf in "${WCP_ROOT}/net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt" "${WCP_ROOT}/mnt/efs-persist/SWDL/CachedTrain.txt"; do
+        if [ -r "$rdt_tf" ]; then
+            device_train_status=present
+            device_train_file=$rdt_tf
+            device_train_raw=$(awk '
+                {
+                    sub(/\r$/, "")
+                    gsub(/[^A-Za-z0-9_.-]/, " ")
+                    gsub(/^[ ]+|[ ]+$/, "")
+                    if ($0 != "") {
+                        print substr($0, 1, 64)
+                        exit
+                    }
+                }' "$rdt_tf" 2>/dev/null)
+            return 0
+        fi
+    done
+    return 1
+}
+
+match_device_train() {
+    mdt_trains=$1
+    matched_train_val=
+    matched_train_file=
+    for mdt_tf in "${WCP_ROOT}/net/rcc/mnt/efs-persist/SWDL/CachedTrain.txt" "${WCP_ROOT}/mnt/efs-persist/SWDL/CachedTrain.txt"; do
+        if [ -r "$mdt_tf" ]; then
+            for mdt_cand in $mdt_trains; do
+                if grep -Fq "$mdt_cand" "$mdt_tf" 2>/dev/null; then
+                    matched_train_val=$mdt_cand
+                    matched_train_file=$mdt_tf
                     return 0
                 fi
             done
-            train_match=no
         fi
     done
-    log_msg "MHI2 WCP ERROR: firmware train lock failed (status=$train_match, expected=$ALLOWED_TRAINS)."
     return 1
 }
 
@@ -340,12 +428,396 @@ target_sha_for() {
     esac
 }
 
+enumerate_manifest_profiles() {
+    SIGNED_PROFILES=
+    check_manifest_pin || return 1
+    for emp_bname in btstack smartphone_integrator connectionmanager; do
+        if [ -e "$pkg_dir/payload/$emp_bname" ]; then
+            log_msg "MHI2 WCP ERROR: legacy full binary in delta package: $emp_bname"
+            return 1
+        fi
+        if [ -e "$pkg_dir/payload/$emp_bname.wcpatch" ]; then
+            log_msg "MHI2 WCP ERROR: legacy flat delta in payload/: $emp_bname.wcpatch"
+            return 1
+        fi
+    done
+    if [ -e "$pkg_dir/payload/libp0916_wcp_hook.so" ]; then
+        log_msg 'MHI2 WCP ERROR: legacy flat hook in payload/: libp0916_wcp_hook.so'
+        return 1
+    fi
+    SIGNED_PROFILES=$(awk '
+        /^[ \t]*#/ || /^[ \t]*$/ { next }
+        {
+            sub(/\r$/, "")
+            p = $2
+            if (p ~ /^profiles\/[a-z][a-z0-9_]*\/profile\.tsv$/) {
+                pid = p
+                sub(/^profiles\//, "", pid)
+                sub(/\/profile\.tsv$/, "", pid)
+                if (!seen[pid]++) print pid
+            }
+        }' "$pkg_dir/manifest.txt" 2>/dev/null)
+    if [ -z "$SIGNED_PROFILES" ]; then
+        log_msg 'MHI2 WCP ERROR: no signed profiles in manifest.txt'
+        return 1
+    fi
+    if [ ! -d "$pkg_dir/profiles" ]; then
+        log_msg 'MHI2 WCP ERROR: package profiles directory missing'
+        return 1
+    fi
+    emp_manifest_rels=$(awk '
+        /^[ \t]*#/ || /^[ \t]*$/ { next }
+        {
+            sub(/\r$/, "")
+            if ($2 ~ /^profiles\//) print $2
+        }' "$pkg_dir/manifest.txt" 2>/dev/null)
+    emp_nl='
+'
+    for emp_entry in "$pkg_dir/profiles"/*; do
+        [ -e "$emp_entry" ] || continue
+        emp_pid=${emp_entry##*/}
+        if [ ! -d "$emp_entry" ]; then
+            log_msg "MHI2 WCP ERROR: unexpected file in package profiles/: $emp_pid"
+            return 1
+        fi
+        case "${emp_nl}${emp_manifest_rels}${emp_nl}" in
+            *"${emp_nl}profiles/$emp_pid/profile.tsv${emp_nl}"*) ;;
+            *)
+                log_msg "MHI2 WCP ERROR: unsigned profile directory in package: profiles/$emp_pid"
+                return 1
+                ;;
+        esac
+        for emp_fentry in "$emp_entry"/*; do
+            [ -e "$emp_fentry" ] || continue
+            emp_fname=${emp_fentry##*/}
+            case "$emp_fname" in
+                btstack|smartphone_integrator|connectionmanager|*.orig)
+                    log_msg "MHI2 WCP ERROR: legacy full binary in delta package: profiles/$emp_pid/$emp_fname"
+                    return 1
+                    ;;
+            esac
+            case "${emp_nl}${emp_manifest_rels}${emp_nl}" in
+                *"${emp_nl}profiles/$emp_pid/$emp_fname${emp_nl}"*) ;;
+                *)
+                    log_msg "MHI2 WCP ERROR: unsigned file in profile directory: profiles/$emp_pid/$emp_fname"
+                    return 1
+                    ;;
+            esac
+        done
+    done
+    return 0
+}
+
+resolve_active_profile() {
+    ACTIVE_PROFILE_ID=
+    ACTIVE_PROFILE_NAME=
+    ACTIVE_PROFILE_DIR=
+    ACTIVE_ALLOWED_TRAINS=
+    ACTIVE_MATCHED_TRAIN=
+    ACTIVE_TRAIN_FILE=
+    STOCK_SHA_btstack=
+    STOCK_SHA_smartphone_integrator=
+    STOCK_SHA_connectionmanager=
+    TARGET_SHA_btstack=
+    TARGET_SHA_smartphone_integrator=
+    TARGET_SHA_connectionmanager=
+
+    enumerate_manifest_profiles || return 1
+
+    rap_orig_cnt=0
+    rap_cur_cnt=0
+    rap_missing=
+    for rap_b in btstack smartphone_integrator connectionmanager; do
+        if [ -r "$APP_BIN_DIR/$rap_b.orig" ]; then
+            rap_orig_cnt=$((rap_orig_cnt + 1))
+        elif [ -r "$APP_BIN_DIR/$rap_b" ]; then
+            rap_cur_cnt=$((rap_cur_cnt + 1))
+        else
+            rap_missing=$rap_b
+        fi
+    done
+    if [ "$rap_orig_cnt" -eq 3 ]; then
+        rap_state=installed
+        rap_dev_bt=$(file_sha1 "$APP_BIN_DIR/btstack.orig" 2>/dev/null || echo '')
+        rap_dev_si=$(file_sha1 "$APP_BIN_DIR/smartphone_integrator.orig" 2>/dev/null || echo '')
+        rap_dev_cm=$(file_sha1 "$APP_BIN_DIR/connectionmanager.orig" 2>/dev/null || echo '')
+    elif [ "$rap_orig_cnt" -eq 0 ] && [ "$rap_cur_cnt" -eq 3 ]; then
+        rap_state=stock
+        rap_dev_bt=$(file_sha1 "$APP_BIN_DIR/btstack" 2>/dev/null || echo '')
+        rap_dev_si=$(file_sha1 "$APP_BIN_DIR/smartphone_integrator" 2>/dev/null || echo '')
+        rap_dev_cm=$(file_sha1 "$APP_BIN_DIR/connectionmanager" 2>/dev/null || echo '')
+    elif [ "$rap_orig_cnt" -gt 0 ]; then
+        log_msg "MHI2 WCP ERROR: partial install state (orig=$rap_orig_cnt stock=$rap_cur_cnt)"
+        return 1
+    else
+        log_msg "MHI2 WCP ERROR: missing $APP_BIN_DIR/$rap_missing"
+        return 1
+    fi
+    if [ -z "$rap_dev_bt" ] || [ -z "$rap_dev_si" ] || [ -z "$rap_dev_cm" ]; then
+        log_msg 'MHI2 WCP ERROR: failed hashing device baseline ELF binaries'
+        return 1
+    fi
+
+    if ! read_device_train_info; then
+        log_msg 'MHI2 WCP ERROR: firmware train lock failed (status=missing, no CachedTrain.txt found).'
+        log_msg "Observed ELFs ($rap_state) : btstack=$rap_dev_bt si=$rap_dev_si cm=$rap_dev_cm"
+        return 1
+    fi
+
+    rap_matches=0
+    rap_matched_pids=
+    rap_train_pids=
+    rap_m_pid=
+    rap_m_name=
+    rap_m_trains=
+    rap_m_train=
+    rap_m_tfile=
+    rap_m_sbt=
+    rap_m_ssi=
+    rap_m_scm=
+    rap_m_tbt=
+    rap_m_tsi=
+    rap_m_tcm=
+
+    for rap_pid in $SIGNED_PROFILES; do
+        verify_pkg_file "profiles/$rap_pid/profile.tsv" || return 1
+        rap_tsv="$pkg_dir/profiles/$rap_pid/profile.tsv"
+        validate_profile_tsv "$rap_tsv" "$rap_pid" || {
+            log_msg "MHI2 WCP ERROR: invalid profile.tsv for $rap_pid"
+            return 1
+        }
+        rap_trains=$(tsv_get_field "$rap_tsv" allowed_trains) || return 1
+        if match_device_train "$rap_trains"; then
+            rap_train_pids="$rap_train_pids $rap_pid"
+            rap_sbt=$(tsv_get_field "$rap_tsv" stock_sha_btstack) || return 1
+            rap_ssi=$(tsv_get_field "$rap_tsv" stock_sha_smartphone_integrator) || return 1
+            rap_scm=$(tsv_get_field "$rap_tsv" stock_sha_connectionmanager) || return 1
+            if [ "$rap_dev_bt" = "$rap_sbt" ] && [ "$rap_dev_si" = "$rap_ssi" ] && [ "$rap_dev_cm" = "$rap_scm" ]; then
+                rap_name=$(tsv_get_field "$rap_tsv" display_name) || return 1
+                rap_tbt=$(tsv_get_field "$rap_tsv" target_sha_btstack) || return 1
+                rap_tsi=$(tsv_get_field "$rap_tsv" target_sha_smartphone_integrator) || return 1
+                rap_tcm=$(tsv_get_field "$rap_tsv" target_sha_connectionmanager) || return 1
+                rap_matches=$((rap_matches + 1))
+                rap_matched_pids="$rap_matched_pids $rap_pid"
+                rap_m_pid=$rap_pid
+                rap_m_name=$rap_name
+                rap_m_trains=$rap_trains
+                rap_m_train=$matched_train_val
+                rap_m_tfile=$matched_train_file
+                rap_m_sbt=$rap_sbt
+                rap_m_ssi=$rap_ssi
+                rap_m_scm=$rap_scm
+                rap_m_tbt=$rap_tbt
+                rap_m_tsi=$rap_tsi
+                rap_m_tcm=$rap_tcm
+            fi
+        fi
+    done
+
+    if [ "$rap_matches" -eq 1 ]; then
+        ACTIVE_PROFILE_ID=$rap_m_pid
+        ACTIVE_PROFILE_NAME=$rap_m_name
+        ACTIVE_PROFILE_DIR="profiles/$rap_m_pid"
+        ACTIVE_ALLOWED_TRAINS=$rap_m_trains
+        ACTIVE_MATCHED_TRAIN=$rap_m_train
+        ACTIVE_TRAIN_FILE=$rap_m_tfile
+        STOCK_SHA_btstack=$rap_m_sbt
+        STOCK_SHA_smartphone_integrator=$rap_m_ssi
+        STOCK_SHA_connectionmanager=$rap_m_scm
+        TARGET_SHA_btstack=$rap_m_tbt
+        TARGET_SHA_smartphone_integrator=$rap_m_tsi
+        TARGET_SHA_connectionmanager=$rap_m_tcm
+        log_msg "Firmware train lock : PASS ($ACTIVE_MATCHED_TRAIN in $ACTIVE_TRAIN_FILE)"
+        log_msg "Matched profile : $ACTIVE_PROFILE_ID ($ACTIVE_PROFILE_NAME, train=$ACTIVE_MATCHED_TRAIN)"
+        return 0
+    elif [ "$rap_matches" -ge 2 ]; then
+        log_msg "MHI2 WCP ERROR: ambiguous profile match ($rap_matches profiles matched:$rap_matched_pids)"
+        return 1
+    else
+        if [ -z "$rap_train_pids" ]; then
+            log_msg "MHI2 WCP ERROR: firmware train lock failed (status=no, observed_train=${device_train_raw:-empty}, no matching profile)."
+        else
+            log_msg "MHI2 WCP ERROR: stock ELF SHA-1 mismatch for train=${device_train_raw:-empty} (train-matched profiles:$rap_train_pids; different internal firmware build or modified binary)."
+        fi
+        log_msg "Observed train  : ${device_train_raw:-empty} ($device_train_file)"
+        log_msg "Observed ELFs ($rap_state) : btstack=$rap_dev_bt si=$rap_dev_si cm=$rap_dev_cm"
+        return 1
+    fi
+}
+
+has_verified_stock_source() {
+    hvs_name=$1
+    hvs_exp=$2
+    hvs_cur="$APP_BIN_DIR/$hvs_name"
+    hvs_orig="$APP_BIN_DIR/$hvs_name.orig"
+    if [ -r "$hvs_orig" ] && [ "$(file_sha1 "$hvs_orig" 2>/dev/null || echo '')" = "$hvs_exp" ]; then
+        return 0
+    fi
+    if [ -n "$sd_dir" ] && [ -r "$sd_dir/MHI2_WCP_BACKUP/stock/$hvs_name" ] && \
+       [ "$(file_sha1 "$sd_dir/MHI2_WCP_BACKUP/stock/$hvs_name" 2>/dev/null || echo '')" = "$hvs_exp" ]; then
+        return 0
+    fi
+    if [ -n "$sd_dir" ] && [ -r "$sd_dir/P0916_WCP_BACKUP/stock/$hvs_name" ] && \
+       [ "$(file_sha1 "$sd_dir/P0916_WCP_BACKUP/stock/$hvs_name" 2>/dev/null || echo '')" = "$hvs_exp" ]; then
+        return 0
+    fi
+    if [ -r "$hvs_cur" ] && [ "$(file_sha1 "$hvs_cur" 2>/dev/null || echo '')" = "$hvs_exp" ]; then
+        return 0
+    fi
+    return 1
+}
+
+resolve_restore_profile() {
+    ACTIVE_PROFILE_ID=
+    ACTIVE_PROFILE_NAME=
+    ACTIVE_PROFILE_DIR=
+    ACTIVE_ALLOWED_TRAINS=
+    ACTIVE_MATCHED_TRAIN=
+    ACTIVE_TRAIN_FILE=
+    STOCK_SHA_btstack=
+    STOCK_SHA_smartphone_integrator=
+    STOCK_SHA_connectionmanager=
+    TARGET_SHA_btstack=
+    TARGET_SHA_smartphone_integrator=
+    TARGET_SHA_connectionmanager=
+
+    # Priority 1: installed_profile.tsv on /mnt/ota/mhi2_wcp (supports detached standalone restore)
+    if [ -r "$INSTALLED_PROFILE_FILE" ]; then
+        validate_profile_tsv "$INSTALLED_PROFILE_FILE" "" || {
+            log_msg "MHI2 WCP ERROR: invalid installed_profile.tsv ($INSTALLED_PROFILE_FILE)"
+            return 1
+        }
+        rrp_pid=$(tsv_get_field "$INSTALLED_PROFILE_FILE" profile_id) || return 1
+        rrp_name=$(tsv_get_field "$INSTALLED_PROFILE_FILE" display_name) || return 1
+        rrp_trains=$(tsv_get_field "$INSTALLED_PROFILE_FILE" allowed_trains) || return 1
+        rrp_sbt=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_btstack) || return 1
+        rrp_ssi=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_smartphone_integrator) || return 1
+        rrp_scm=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_connectionmanager) || return 1
+
+        if ! read_device_train_info; then
+            log_msg "MHI2 WCP ERROR: firmware train lock failed (status=missing, expected=$rrp_trains)."
+            return 1
+        fi
+        if ! match_device_train "$rrp_trains"; then
+            log_msg "MHI2 WCP ERROR: firmware train lock failed for installed_profile.tsv ($rrp_pid, observed=${device_train_raw:-empty}, expected=$rrp_trains)."
+            return 1
+        fi
+        # Cross-check stock SHA-1s when the same profile is present in the package
+        rrp_pkg_tsv="$pkg_dir/profiles/$rrp_pid/profile.tsv"
+        if [ -r "$rrp_pkg_tsv" ]; then
+            check_manifest_pin || return 1
+            verify_pkg_file "profiles/$rrp_pid/profile.tsv" || return 1
+            validate_profile_tsv "$rrp_pkg_tsv" "$rrp_pid" || {
+                log_msg "MHI2 WCP ERROR: invalid package profile.tsv for $rrp_pid"
+                return 1
+            }
+            rrp_p_sbt=$(tsv_get_field "$rrp_pkg_tsv" stock_sha_btstack) || return 1
+            rrp_p_ssi=$(tsv_get_field "$rrp_pkg_tsv" stock_sha_smartphone_integrator) || return 1
+            rrp_p_scm=$(tsv_get_field "$rrp_pkg_tsv" stock_sha_connectionmanager) || return 1
+            if [ "$rrp_sbt" != "$rrp_p_sbt" ] || [ "$rrp_ssi" != "$rrp_p_ssi" ] || [ "$rrp_scm" != "$rrp_p_scm" ]; then
+                log_msg "MHI2 WCP ERROR: installed_profile.tsv stock SHA-1 conflicts with package profile $rrp_pid"
+                return 1
+            fi
+        fi
+        ACTIVE_PROFILE_ID=$rrp_pid
+        ACTIVE_PROFILE_NAME=$rrp_name
+        ACTIVE_ALLOWED_TRAINS=$rrp_trains
+        ACTIVE_MATCHED_TRAIN=$matched_train_val
+        ACTIVE_TRAIN_FILE=$matched_train_file
+        STOCK_SHA_btstack=$rrp_sbt
+        STOCK_SHA_smartphone_integrator=$rrp_ssi
+        STOCK_SHA_connectionmanager=$rrp_scm
+        log_msg "Firmware train lock : PASS ($ACTIVE_MATCHED_TRAIN in $ACTIVE_TRAIN_FILE)"
+        log_msg "Restore profile : $ACTIVE_PROFILE_ID ($ACTIVE_PROFILE_NAME, source=installed_profile.tsv)"
+        return 0
+    fi
+
+    # Priority 2: legacy install without installed_profile.tsv -> match package profiles against Train + 3x stock sources
+    enumerate_manifest_profiles || return 1
+    if ! read_device_train_info; then
+        log_msg 'MHI2 WCP ERROR: firmware train lock failed (status=missing, no CachedTrain.txt found).'
+        return 1
+    fi
+
+    rrp_matches=0
+    rrp_matched_pids=
+    rrp_train_pids=
+    rrp_m_pid=
+    rrp_m_name=
+    rrp_m_trains=
+    rrp_m_train=
+    rrp_m_tfile=
+    rrp_m_sbt=
+    rrp_m_ssi=
+    rrp_m_scm=
+
+    for rrp_pid in $SIGNED_PROFILES; do
+        verify_pkg_file "profiles/$rrp_pid/profile.tsv" || return 1
+        rrp_tsv="$pkg_dir/profiles/$rrp_pid/profile.tsv"
+        validate_profile_tsv "$rrp_tsv" "$rrp_pid" || {
+            log_msg "MHI2 WCP ERROR: invalid profile.tsv for $rrp_pid"
+            return 1
+        }
+        rrp_trains=$(tsv_get_field "$rrp_tsv" allowed_trains) || return 1
+        if match_device_train "$rrp_trains"; then
+            rrp_train_pids="$rrp_train_pids $rrp_pid"
+            rrp_sbt=$(tsv_get_field "$rrp_tsv" stock_sha_btstack) || return 1
+            rrp_ssi=$(tsv_get_field "$rrp_tsv" stock_sha_smartphone_integrator) || return 1
+            rrp_scm=$(tsv_get_field "$rrp_tsv" stock_sha_connectionmanager) || return 1
+            if has_verified_stock_source btstack "$rrp_sbt" && \
+               has_verified_stock_source smartphone_integrator "$rrp_ssi" && \
+               has_verified_stock_source connectionmanager "$rrp_scm"; then
+                rrp_name=$(tsv_get_field "$rrp_tsv" display_name) || return 1
+                rrp_matches=$((rrp_matches + 1))
+                rrp_matched_pids="$rrp_matched_pids $rrp_pid"
+                rrp_m_pid=$rrp_pid
+                rrp_m_name=$rrp_name
+                rrp_m_trains=$rrp_trains
+                rrp_m_train=$matched_train_val
+                rrp_m_tfile=$matched_train_file
+                rrp_m_sbt=$rrp_sbt
+                rrp_m_ssi=$rrp_ssi
+                rrp_m_scm=$rrp_scm
+            fi
+        fi
+    done
+
+    if [ "$rrp_matches" -eq 1 ]; then
+        ACTIVE_PROFILE_ID=$rrp_m_pid
+        ACTIVE_PROFILE_NAME=$rrp_m_name
+        ACTIVE_PROFILE_DIR="profiles/$rrp_m_pid"
+        ACTIVE_ALLOWED_TRAINS=$rrp_m_trains
+        ACTIVE_MATCHED_TRAIN=$rrp_m_train
+        ACTIVE_TRAIN_FILE=$rrp_m_tfile
+        STOCK_SHA_btstack=$rrp_m_sbt
+        STOCK_SHA_smartphone_integrator=$rrp_m_ssi
+        STOCK_SHA_connectionmanager=$rrp_m_scm
+        log_msg "Firmware train lock : PASS ($ACTIVE_MATCHED_TRAIN in $ACTIVE_TRAIN_FILE)"
+        log_msg "Restore profile : $ACTIVE_PROFILE_ID ($ACTIVE_PROFILE_NAME, source=package_match)"
+        return 0
+    elif [ "$rrp_matches" -ge 2 ]; then
+        log_msg "MHI2 WCP ERROR: ambiguous restore profile match ($rrp_matches profiles matched:$rrp_matched_pids)"
+        return 1
+    else
+        if [ -z "$rrp_train_pids" ]; then
+            log_msg "MHI2 WCP ERROR: firmware train lock failed (status=no, observed_train=${device_train_raw:-empty}, no matching profile)."
+        else
+            log_msg "MHI2 WCP ERROR: no SHA-1 verified stock backup set matched train=${device_train_raw:-empty} (candidates:$rrp_train_pids)."
+        fi
+        return 1
+    fi
+}
+
 # The signed-off hashes are independent of the header supplied by the delta.
 # Run the tool from the private staging directory, never from the FAT volume.
 prepare_binaries() {
     dest_bin_dir=$1
     dest_lib_dir=$2
-    mkdir -p "$dest_bin_dir" "$dest_lib_dir" || return 1
+    [ -n "$ACTIVE_PROFILE_DIR" ] || {
+        log_msg 'MHI2 WCP ERROR: active profile not resolved before prepare_binaries'
+        return 1
+    }
+    ensure_dir "$dest_bin_dir" "$dest_lib_dir" || return 1
     pb_tool="$APP_OWNED/.stage/wcp_patch"
     check_manifest_pin || return 1
     verify_pkg_file tools/wcp_patch || return 1
@@ -368,8 +840,8 @@ prepare_binaries() {
             log_msg "MHI2 WCP ERROR: invalid original for $bname"
             return 1
         fi
-        verify_pkg_file "payload/$bname.wcpatch" || return 1
-        pb_out=$("$pb_tool" "$pb_src" "$pkg_dir/payload/$bname.wcpatch" "$pb_dst" 2>&1)
+        verify_pkg_file "$ACTIVE_PROFILE_DIR/$bname.wcpatch" || return 1
+        pb_out=$("$pb_tool" "$pb_src" "$pkg_dir/$ACTIVE_PROFILE_DIR/$bname.wcpatch" "$pb_dst" 2>&1)
         pb_rc=$?
         if [ "$pb_rc" -ne 0 ]; then
             log_msg "MHI2 WCP ERROR: patch failed for $bname (rc=$pb_rc)"
@@ -398,9 +870,9 @@ prepare_binaries() {
         fi
         chmod 755 "$dest_bin_dir/$bname" || return 1
     done
-    verify_pkg_file 'payload/libp0916_wcp_hook.so' || return 1
+    verify_pkg_file "$ACTIVE_PROFILE_DIR/libp0916_wcp_hook.so" || return 1
     pb_exp=$exp
-    cp "$pkg_dir/payload/libp0916_wcp_hook.so" "$dest_lib_dir/libp0916_wcp_hook.so" || return 1
+    cp "$pkg_dir/$ACTIVE_PROFILE_DIR/libp0916_wcp_hook.so" "$dest_lib_dir/libp0916_wcp_hook.so" || return 1
     if [ "$(file_sha1 "$dest_lib_dir/libp0916_wcp_hook.so" || echo '')" != "$pb_exp" ]; then
         log_msg 'MHI2 WCP ERROR: staged libp0916_wcp_hook.so SHA-1 mismatch'
         return 1
@@ -421,22 +893,21 @@ check_manifest_pin() {
 }
 
 verify_package_layout() {
+    [ -n "$ACTIVE_PROFILE_DIR" ] || {
+        log_msg 'MHI2 WCP ERROR: active profile not resolved before verify_package_layout'
+        return 1
+    }
     check_manifest_pin || return 1
-    for bname in btstack smartphone_integrator connectionmanager; do
-        if [ -e "$pkg_dir/payload/$bname" ]; then
-            log_msg "MHI2 WCP ERROR: legacy full binary in delta package: $bname"
-            return 1
-        fi
-    done
     for rel in \
         tools/wcp_patch \
-        payload/btstack.wcpatch \
-        payload/smartphone_integrator.wcpatch \
-        payload/connectionmanager.wcpatch \
         payload/mfi_cert \
         payload/mfi_signer \
         payload/wcp_wifi_cfg \
-        payload/libp0916_wcp_hook.so \
+        "$ACTIVE_PROFILE_DIR/profile.tsv" \
+        "$ACTIVE_PROFILE_DIR/btstack.wcpatch" \
+        "$ACTIVE_PROFILE_DIR/smartphone_integrator.wcpatch" \
+        "$ACTIVE_PROFILE_DIR/connectionmanager.wcpatch" \
+        "$ACTIVE_PROFILE_DIR/libp0916_wcp_hook.so" \
         wrappers/btstack.wrapper.sh \
         wrappers/smartphone_integrator.wrapper.sh \
         wrappers/connectionmanager.wrapper.sh \
@@ -517,10 +988,37 @@ detect_install_state() {
 
 do_status() {
     log_msg '=== MHI2 Wireless CarPlay - STATUS ==='
-    if state_label=$(detect_install_state); then
-        log_msg "Install state : $state_label"
+    st_prof_resolved=no
+    if [ -r "$INSTALLED_PROFILE_FILE" ] && validate_profile_tsv "$INSTALLED_PROFILE_FILE" ""; then
+        st_pid=$(tsv_get_field "$INSTALLED_PROFILE_FILE" profile_id 2>/dev/null || echo '')
+        if [ -n "$st_pid" ]; then
+            log_msg "Installed prof: $st_pid"
+        fi
+        STOCK_SHA_btstack=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_btstack 2>/dev/null || echo '')
+        STOCK_SHA_smartphone_integrator=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_smartphone_integrator 2>/dev/null || echo '')
+        STOCK_SHA_connectionmanager=$(tsv_get_field "$INSTALLED_PROFILE_FILE" stock_sha_connectionmanager 2>/dev/null || echo '')
+        st_prof_resolved=yes
+    elif resolve_active_profile >/dev/null 2>&1; then
+        st_prof_resolved=yes
+    fi
+    if [ "$st_prof_resolved" = yes ]; then
+        if state_label=$(detect_install_state); then
+            log_msg "Install state : $state_label"
+        else
+            log_msg 'Install state : inconsistent'
+        fi
     else
-        log_msg 'Install state : inconsistent'
+        st_orig_cnt=0
+        for name in btstack smartphone_integrator connectionmanager; do
+            [ -e "$APP_BIN_DIR/$name.orig" ] && st_orig_cnt=$((st_orig_cnt + 1))
+        done
+        if [ "$st_orig_cnt" -eq 3 ]; then
+            log_msg 'Install state : installed (unverified profile)'
+        elif [ "$st_orig_cnt" -eq 0 ]; then
+            log_msg 'Install state : stock (unverified profile)'
+        else
+            log_msg 'Install state : inconsistent'
+        fi
     fi
     for name in btstack smartphone_integrator connectionmanager; do
         cur_p="$APP_BIN_DIR/$name"
@@ -554,7 +1052,7 @@ do_check() {
     log_msg 'Free & Open Source (GNU GPLv3)'
     log_msg 'If you paid for this software, you were scammed.'
     log_msg 'Repo: github.com/emotional-lau/Audi-MHI2-Wireless-CarPlay'
-    check_firmware_lock || return 1
+    resolve_active_profile || return 1
     state_label=$(detect_install_state) || return 1
     log_msg "Install state : $state_label"
     if [ -e "$APP_OWNED/.prev" ] || [ -e "$APP_LEGACY/.prev" ]; then
@@ -584,6 +1082,7 @@ rollback_install() {
             rm -f "$cur_p.orig.stage" "$cur_p.wcp.stage" 2>/dev/null || :
         done
         rm -f "$ESD_TARGET" "$ESD_TARGET.wcp.stage" 2>/dev/null || :
+        rm -f "$INSTALLED_PROFILE_FILE" "$INSTALLED_PROFILE_FILE.wcp.stage" 2>/dev/null || :
         safe_rm_owned_dir "$APP_OWNED" || :
         if [ "${ota_owned_existed_before:-yes}" = no ]; then
             safe_rm_owned_dir "$OTA_OWNED" || :
@@ -609,6 +1108,14 @@ rollback_install() {
                 atomic_copy_file "$APP_OWNED/.prev/esd/y_mhi2_wcp.esd" "$ESD_TARGET" 644 || rb_err=1
             elif [ -e "$APP_OWNED/.prev/esd/no_esd" ]; then
                 rm -f "$ESD_TARGET" 2>/dev/null || rb_err=1
+            fi
+            if [ -r "$APP_OWNED/.prev/ota/installed_profile.tsv" ]; then
+                ensure_ota_rw
+                ensure_dir "$OTA_OWNED" || :
+                atomic_copy_file "$APP_OWNED/.prev/ota/installed_profile.tsv" "$INSTALLED_PROFILE_FILE" 644 || rb_err=1
+            elif [ -e "$APP_OWNED/.prev/ota/no_installed_profile" ]; then
+                ensure_ota_rw
+                rm -f "$INSTALLED_PROFILE_FILE" "$INSTALLED_PROFILE_FILE.wcp.stage" 2>/dev/null || rb_err=1
             fi
             if [ "${app_owned_existed_before:-yes}" = yes ] && [ ! -e "$APP_OWNED/.prev/new_app_owned" ]; then
                 for d in bin lib conf gem; do
@@ -636,7 +1143,7 @@ rollback_install() {
         if [ "${ota_owned_existed_before:-yes}" = no ] && [ "$rb_err" -eq 0 ]; then
             safe_rm_owned_dir "$OTA_OWNED" || :
         fi
-        rm -f "$ESD_TARGET.wcp.stage" 2>/dev/null || :
+        rm -f "$ESD_TARGET.wcp.stage" "$INSTALLED_PROFILE_FILE.wcp.stage" 2>/dev/null || :
     fi
     restore_app_mount
     if [ "$rb_err" -ne 0 ]; then
@@ -648,7 +1155,7 @@ rollback_install() {
 
 migrate_legacy_ota() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED/pair" "$OTA_OWNED/conf" 2>/dev/null || return 1
+    ensure_dir "$OTA_OWNED" "$OTA_OWNED/pair" "$OTA_OWNED/conf" || return 1
     migrated=no
     if [ -d "$OTA_LEGACY" ]; then
         if [ "${WCP_TEST_FAIL_AT:-}" = ota_migrate ]; then
@@ -706,7 +1213,7 @@ migrate_legacy_ota() {
 
 import_sd_data_once() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED/pair" "$OTA_OWNED/conf" 2>/dev/null || return 1
+    ensure_dir "$OTA_OWNED" "$OTA_OWNED/pair" "$OTA_OWNED/conf" || return 1
     sd_pair_dir=
     if [ -n "$sd_dir" ]; then
         if [ -d "$sd_dir/MHI2_WCP_PAIR" ]; then
@@ -753,7 +1260,7 @@ import_sd_data_once() {
 
 record_core_baseline() {
     ensure_ota_rw
-    mkdir -p "$OTA_OWNED" 2>/dev/null || return 0
+    ensure_dir "$OTA_OWNED" || return 0
     core_dir="${WCP_ROOT}/mnt/ota/system/core"
     base_tmp="$OTA_OWNED/core_baseline.txt.tmp"
     base_dst="$OTA_OWNED/core_baseline.txt"
@@ -807,9 +1314,9 @@ do_install() {
     if [ "$install_is_upgrade" = no ] && [ -n "$sd_dir" ] && [ -d "$sd_dir" ]; then
         bak_dir="$sd_dir/MHI2_WCP_BACKUP/stock"
         if [ ! -d "$bak_dir" ]; then
-            mkdir -p "$bak_dir" 2>/dev/null || {
+            ensure_dir "$sd_dir/MHI2_WCP_BACKUP" "$bak_dir" || {
                 [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-                mkdir -p "$bak_dir" 2>/dev/null || { log_msg 'MHI2 WCP ERROR: cannot create SD stock backup dir.'; return 1; }
+                ensure_dir "$sd_dir/MHI2_WCP_BACKUP" "$bak_dir" || { log_msg 'MHI2 WCP ERROR: cannot create SD stock backup dir.'; return 1; }
             }
         fi
         for name in btstack smartphone_integrator connectionmanager; do
@@ -828,9 +1335,9 @@ do_install() {
     rollback_armed=yes
     trap 'if [ "${rollback_armed:-no}" = yes ]; then rollback_install; fi; release_lock' 0 1 2 15
 
-    mkdir -p "$APP_OWNED" || return 1
+    ensure_dir "$APP_OWNED" || return 1
     safe_rm_owned_dir "$APP_OWNED/.stage" || return 1
-    mkdir -p "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" "$APP_OWNED/.stage/conf" "$APP_OWNED/.stage/gem" || return 1
+    ensure_dir "$APP_OWNED/.stage" "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" "$APP_OWNED/.stage/conf" "$APP_OWNED/.stage/gem" || return 1
 
     prepare_binaries "$APP_OWNED/.stage/bin" "$APP_OWNED/.stage/lib" || return 1
     if [ "${WCP_TEST_FAIL_AT:-}" = stage_payload ]; then
@@ -847,12 +1354,17 @@ do_install() {
         atomic_copy_file "$pkg_dir/gem/$gname" "$APP_OWNED/.stage/gem/$gname" 755 || return 1
     done
 
-    # Snapshot existing APP_OWNED, wrappers & ESD for upgrade rollback safety, then promote .stage
+    # Snapshot existing APP_OWNED, wrappers, ESD & installed_profile for upgrade rollback safety, then promote .stage
     if [ "$install_is_upgrade" = yes ]; then
         safe_rm_owned_dir "$APP_OWNED/.prev" || return 1
-        mkdir -p "$APP_OWNED/.prev/wrappers" "$APP_OWNED/.prev/esd" || return 1
+        ensure_dir "$APP_OWNED/.prev" "$APP_OWNED/.prev/wrappers" "$APP_OWNED/.prev/esd" "$APP_OWNED/.prev/ota" || return 1
         if [ "$app_owned_existed_before" = no ]; then
             : > "$APP_OWNED/.prev/new_app_owned" || return 1
+        fi
+        if [ -r "$INSTALLED_PROFILE_FILE" ]; then
+            atomic_copy_file "$INSTALLED_PROFILE_FILE" "$APP_OWNED/.prev/ota/installed_profile.tsv" 644 || return 1
+        else
+            : > "$APP_OWNED/.prev/ota/no_installed_profile" || return 1
         fi
         if [ "${WCP_TEST_FAIL_AT:-}" = prev_wrap ]; then
             log_msg 'MHI2 WCP FAIL: injected upgrade snapshot failure (prev_wrap).'
@@ -930,6 +1442,14 @@ do_install() {
     migrate_legacy_ota || return 1
     import_sd_data_once || return 1
     record_core_baseline
+    ensure_ota_rw
+    ensure_dir "$OTA_OWNED" || return 1
+    atomic_copy_file "$pkg_dir/$ACTIVE_PROFILE_DIR/profile.tsv" "$INSTALLED_PROFILE_FILE" 644 || return 1
+    log_msg "Profile record: $INSTALLED_PROFILE_FILE ($ACTIVE_PROFILE_ID)"
+    if [ "${WCP_TEST_FAIL_AT:-}" = after_inst_profile ]; then
+        log_msg 'MHI2 WCP TEST INJECTED FAIL: after_inst_profile'
+        return 1
+    fi
 
     if [ "$install_is_upgrade" = yes ]; then
         safe_rm_owned_dir "$APP_OWNED/.prev" || :
@@ -957,7 +1477,7 @@ do_install() {
 
 do_restore() {
     log_msg '=== MHI2 Wireless CarPlay - RESTORE ==='
-    check_firmware_lock || return 1
+    resolve_restore_profile || return 1
     ensure_app_rw || return 1
     trap 'restore_app_mount; release_lock' 0 1 2 15
 
@@ -1101,14 +1621,27 @@ do_restore() {
             done
         fi
     fi
+    for pf_name in pf.conf pf.ecm0.conf pf.mlan0.conf pf.ppp0.conf; do
+        pf_tmp_p="${WCP_ROOT}/tmp/$pf_name"
+        pf_etc_p="${WCP_ROOT}/etc/$pf_name"
+        if [ -e "$pf_tmp_p" ] && [ -r "$pf_etc_p" ]; then
+            pf_rest_stage="$pf_tmp_p.restore.$$"
+            if cp "$pf_etc_p" "$pf_rest_stage" 2>/dev/null && chmod 644 "$pf_rest_stage" 2>/dev/null && mv -f "$pf_rest_stage" "$pf_tmp_p" 2>/dev/null; then
+                :
+            else
+                rm -f "$pf_rest_stage" 2>/dev/null || :
+            fi
+        fi
+    done
     pfctl_bin="${WCP_ROOT}/mnt/app/armle/sbin/pfctl"
     [ -x "$pfctl_bin" ] || pfctl_bin=$(command -v pfctl 2>/dev/null || echo '')
     if [ -x "$pfctl_bin" ] && [ -r "${WCP_ROOT}/etc/pf.conf" ]; then
         "$pfctl_bin" -f "${WCP_ROOT}/etc/pf.conf" >/dev/null 2>&1 || :
     fi
 
-    # Remove the application and pairing directories (new and legacy).
+    # Remove the application, profile record, and pairing directories (new and legacy).
     ensure_ota_rw
+    rm -f "$INSTALLED_PROFILE_FILE" "$INSTALLED_PROFILE_FILE.wcp.stage" 2>/dev/null || :
     safe_rm_owned_dir "$APP_OWNED" || return 1
     safe_rm_owned_dir "$APP_LEGACY" || return 1
     safe_rm_owned_dir "$OTA_OWNED" || return 1
@@ -1127,9 +1660,9 @@ do_dump() {
     }
     diag_dir="$sd_dir/MHI2_WCP_DIAG"
     if [ ! -d "$diag_dir" ]; then
-        mkdir -p "$diag_dir" 2>/dev/null || {
+        ensure_dir "$diag_dir" || {
             [ "$sd_dir" = "${WCP_ROOT}/fs/sda0" ] && mount -uw /fs/sda0 2>/dev/null
-            mkdir -p "$diag_dir" 2>/dev/null || {
+            ensure_dir "$diag_dir" || {
                 echo 'MHI2 WCP ERROR: cannot create MHI2_WCP_DIAG on SD card.'
                 return 1
             }

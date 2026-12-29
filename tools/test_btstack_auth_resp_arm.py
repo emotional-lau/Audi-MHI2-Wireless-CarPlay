@@ -18,68 +18,16 @@ from unicorn.arm_const import (
 from build_btstack_probe import (
     EIR_SITE, PAGE, START_RESUME, START_SITE, STOP_SITES, STOCK_SHUTDOWN, align, read_segments,
 )
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from build_btstack_probe import read_segments as read_probe_segments
 
 STOCK_LIBRARY = b'/eso/lib/libairplay.so'
+from wcp_profiles import ALL_PROFILES, SUPPORTED_PROFILES, get_bt_bluesdk_addrs, resolve_profile
+
+
 _ACTIVE_BT_PROFILE = 'p0916'
 
 BT_BLUESDK_ADDRS: dict[str, dict[str, int]] = {
-    'p0916': {
-        'bt_global_bdc_head': 0x2d65d4,
-        'RF_Register': 0x277a18,
-        'SDP_AddRecord': 0x207244,
-        'SDP_RemoveRecord': 0x2071c4,
-        'RF_Deregister': 0x2779b4,
-        'RF_Accept': 0x27733c,
-        'RF_Credit': 0x27715c,
-        'RF_MaxPayload': 0x277074,
-        'RF_Disconnect': 0x2773f8,
-        'ME_ForceDisconnectLinkWithReason': 0x1dd24c,
-        'RF_Send': 0x2771f8,
-        'CMGR_RegisterHandler': 0x243574,
-        'CMGR_DeregisterHandler': 0x243248,
-        'CMGR_CreateDataLink': 0x24352c,
-        'CMGR_RemoveDataLink': 0x243160,
-        'CMGR_GetRemoteDevice': 0x242670,
-        'ME_FindDevice': 0x1da914,
-        'SDP_Query': 0x1d0c08,
-        'OS_LockStack': 0x27a12c,
-        'OS_UnlockStack': 0x27a0a0,
-        'RF_OpenClientChannel': 0x2774c4,
-        'EIR_Refresh': 0x1db4c8,
-        'ME_ReadLocalBdAddr': 0x1db6c8,
-        'EVM_ScheduleTask': 0x1e4cf4,
-        'EVM_StartTimer': 0x1e4f10,
-        'EVM_CancelTimer': 0x1e4bdc,
-    },
-    'k0730_052prod': {
-        'bt_global_bdc_head': 0x2db164,
-        'RF_Register': 0x27c054,
-        'SDP_AddRecord': 0x20adbc,
-        'SDP_RemoveRecord': 0x20ad3c,
-        'RF_Deregister': 0x27bff0,
-        'RF_Accept': 0x27b978,
-        'RF_Credit': 0x27b798,
-        'RF_MaxPayload': 0x27b6b0,
-        'RF_Disconnect': 0x27ba34,
-        'ME_ForceDisconnectLinkWithReason': 0x1e0dc4,
-        'RF_Send': 0x27b834,
-        'CMGR_RegisterHandler': 0x247bc4,
-        'CMGR_DeregisterHandler': 0x247898,
-        'CMGR_CreateDataLink': 0x247b7c,
-        'CMGR_RemoveDataLink': 0x2477b0,
-        'CMGR_GetRemoteDevice': 0x246cc0,
-        'ME_FindDevice': 0x1de48c,
-        'SDP_Query': 0x1d4798,
-        'OS_LockStack': 0x27e55c,
-        'OS_UnlockStack': 0x27e4d0,
-        'RF_OpenClientChannel': 0x27bb00,
-        'EIR_Refresh': 0x1df040,
-        'ME_ReadLocalBdAddr': 0x1df240,
-        'EVM_ScheduleTask': 0x1e886c,
-        'EVM_StartTimer': 0x1e8a88,
-        'EVM_CancelTimer': 0x1e8754,
-    },
+    p: get_bt_bluesdk_addrs(p) for p in SUPPORTED_PROFILES
 }
 
 
@@ -111,6 +59,8 @@ def get_bt_test_addrs(profile: str) -> dict:
         'stop_sites': bt.stop_sites,
         'stock_shutdown': bt.stock_shutdown,
         'eir_site': bt.eir_site,
+        'eir_buf_off': bt.eir_buf_off,
+        'eir_len_off': bt.eir_len_off,
         'bdc_head': sdk['bt_global_bdc_head'],
         'addr_to_sym': addr_to_sym,
     }
@@ -166,7 +116,7 @@ SYNTH_IAP2_CFG = (
 SYNTH_DIO_JSON = (
     b'{\n'
     b'  "iap2": {\n'
-    b'    # Runtime identification test fixture\n'
+    b'    # Step 2B runtime identification test fixture\n'
     b'    "accessoryIdentification": {\n'
     b'      "manufacturer": "TEST_VENDOR",\n'
     b'      "firmwareVersion": "TEST_DIO_FW_013"\n'
@@ -208,7 +158,7 @@ def csm_msg(msg_id, params=b''):
 
 
 def extract_expected_peer(candidate):
-    """Read the 6-byte p0916_expected_peer embedded in patched btstack without printing it."""
+    """Read the 6-byte p0916_expected_peer embedded in btstack without printing it."""
     cseg = read_segments(candidate)[5]
     blob = candidate[cseg.offset + PAGE:cseg.offset + cseg.file_size]
     va_base = cseg.address + PAGE
@@ -253,7 +203,7 @@ def read_cstr(arm, addr):
 
 
 class SharedSignRunner:
-    """Optional coupled Unicorn instance executing mfi_signer on shared RAM files."""
+    """Optional coupled Unicorn instance executing standalone mfi_signer on shared RAM files."""
 
     @staticmethod
     def _find_sym_addr(elf_bytes, sym_name):
@@ -277,7 +227,7 @@ class SharedSignRunner:
         self.files = files
         self.expected_sig = expected_sig
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        segments = read_segments(signer_bytes)
+        segments = read_probe_segments(signer_bytes)
         mapped_pages = set()
         for seg in segments:
             if seg.kind == 1:
@@ -480,6 +430,8 @@ class BtstackAuthFixture:
         self.stop_sites = bt_addrs['stop_sites']
         self.stock_shutdown = bt_addrs['stock_shutdown']
         self.eir_site = bt_addrs['eir_site']
+        self.eir_buf_off = bt_addrs['eir_buf_off']
+        self.eir_len_off = bt_addrs['eir_len_off']
         self.bdc_head = bt_addrs['bdc_head']
         self.addr_to_sym = bt_addrs['addr_to_sym']
         self.candidate = candidate
@@ -858,7 +810,7 @@ class BtstackAuthFixture:
         regs[5] = OWNER
         if eir:
             regs[0] = 0
-            regs[1] = OWNER + 0x31c
+            regs[1] = OWNER + self.eir_buf_off
             regs[2] = 0
             regs[6] = OWNER
         regs[13] = EVM_SP
@@ -1328,9 +1280,9 @@ def _verify_all_impl(candidate, signer_bytes=None, profile='p0916'):
     # 9. EIR hook smoke check on candidate + stop hook register preservation check (first site)
     f = BtstackAuthFixture(candidate, fake_cert)
     f.start()
-    f.arm.mem_write(OWNER + 0x31c, b'\x00' * 240)
+    f.arm.mem_write(OWNER + f.eir_buf_off, b'\x00' * 240)
     f.run_hook(f.eir_site, f.eir_site + 4, eir=True)
-    assert f.arm.mem_read(OWNER + 0x40c, 1) == b'\x12'
+    assert f.arm.mem_read(OWNER + f.eir_len_off, 1) == b'\x12'
     assert 'P0916_CARPLAY_EIR_BUILT\n' in f.logs()
     assert_no_secrets(f, fake_cert, challenge, expected_sig)
     finish_and_check_cleanup(f)

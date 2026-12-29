@@ -88,11 +88,28 @@ def verify(stock_path: Path, *, profile: str = 'p0916') -> bytes:
     if data.count(needle) != 0:
         raise ValueError(f'unexpected literal/vtable references to {cm.count_func:#x}')
 
+    # Verify exactly 4 /etc/pf.* strings in the entire stock binary and match expected offsets.
+    if len(cm.pf_path_patches) != 4 or data.count(b'/etc/pf.') != len(cm.pf_path_patches):
+        raise ValueError(
+            f'unexpected /etc/pf. count {data.count(b"/etc/pf.")} != expected {len(cm.pf_path_patches)}'
+        )
+    for off, orig_bytes, new_bytes in cm.pf_path_patches:
+        if len(orig_bytes) != len(new_bytes):
+            raise ValueError(f'PF path patch length mismatch at {off:#x}')
+        if not (rx.offset + 2 <= off and off + len(orig_bytes) <= rx.offset + rx.file_size):
+            raise ValueError(f'PF path patch {off:#x} outside RX segment')
+        if data[off - 2:off] != b'-f':
+            raise ValueError(f'PF path patch {off:#x}: missing -f prefix')
+        if data[off:off + len(orig_bytes)] != orig_bytes:
+            raise ValueError(
+                f'PF path patch {off:#x}: actual {data[off:off + len(orig_bytes)]!r} != expected {orig_bytes!r}'
+            )
+
     return data
 
 
 def build_cm_nosim(stock_path: Path, *, profile: str = 'p0916') -> bytes:
-    """Build the 2-instruction (8-byte) RAM-only No-SIM connectionmanager candidate."""
+    """Build the No-SIM + /tmp/pf.* redirected connectionmanager candidate (19 changed bytes)."""
     cm = resolve_profile(profile).cm
     stock = verify(stock_path, profile=profile)
     segments = read_segments(stock)
@@ -108,6 +125,11 @@ def build_cm_nosim(stock_path: Path, *, profile: str = 'p0916') -> bytes:
             raise ValueError(f'patch site {va:#x}: actual {actual:#x} != expected {expected:#x}')
         struct.pack_into('<I', out, off, replacement)
 
+    for off, orig_bytes, new_bytes in cm.pf_path_patches:
+        if bytes(out[off:off + len(orig_bytes)]) != orig_bytes:
+            raise ValueError(f'PF path site {off:#x} mismatch before patch')
+        out[off:off + len(new_bytes)] = new_bytes
+
     result = bytes(out)
     if len(result) != cm.size:
         raise ValueError('patched size mismatch')
@@ -115,6 +137,12 @@ def build_cm_nosim(stock_path: Path, *, profile: str = 'p0916') -> bytes:
         raise ValueError('patched ELF program headers changed')
     if result[24:28] != stock[24:28]:
         raise ValueError('patched ELF entry point changed')
+    if result.count(b'/etc/pf.') != 0:
+        raise ValueError(f'remaining /etc/pf. strings after patch: {result.count(b"/etc/pf.")}')
+    if result.count(b'-f/tmp/pf.') != len(cm.pf_path_patches):
+        raise ValueError(
+            f'unexpected -f/tmp/pf. count after patch: {result.count(b"-f/tmp/pf.")} != {len(cm.pf_path_patches)}'
+        )
 
     changed_offsets = [i for i, (a, b) in enumerate(zip(stock, result)) if a != b]
     expected_offsets = list(cm.expected_changed_offsets)

@@ -17,7 +17,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from p0916_arm_calls import Exec
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from wcp_profiles import ALL_PROFILES, resolve_profile, write_generated_profile
 
 
 def default_zig() -> str:
@@ -251,7 +251,7 @@ def compile_cached_codec_objs(repo: Path, zig: str, specs: list[tuple[Path, list
 
 def default_hook_path(profile: str = 'p0916') -> Path:
     resolve_profile(profile)
-    if profile == 'p0916' or os.environ.get('WCP_BUILD_DIR'):
+    if profile == 'p0916':
         return HOOK_PATH
     return BUILD_DIR / profile / 'libp0916_wcp_hook.so'
 
@@ -274,14 +274,17 @@ def build_hook_so(out_path: Path, zig: str = ZIG_DEFAULT, *, profile: str = 'p09
         native / 'wcp_iap_channel.c',
         native / 'wcp_stock210_hook.c',
     ]
-    own_incs = [
-        f'-D{prof.c_macro}=1',
-        '-I', str(native),
-        '-I', str(native / 'third_party' / 'opus' / 'include'),
-    ]
     codec_objs = compile_cached_codec_objs(repo, zig, codec_compile_specs(native))
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
+        write_generated_profile(prof, td_path)
+        own_incs = [
+            '-DWCP_USE_GENERATED_PROFILE=1',
+            f'-D{prof.c_macro}=1',
+            '-I', str(td_path),
+            '-I', str(native),
+            '-I', str(native / 'third_party' / 'opus' / 'include'),
+        ]
         objs = list(codec_objs)
         for src in sources:
             obj = td_path / (src.stem + '.o')

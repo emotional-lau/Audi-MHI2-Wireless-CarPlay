@@ -15,6 +15,14 @@ hook_src="${base_app}/lib/libp0916_wcp_hook.so"
 dio_src="${WCP_ROOT}/etc/eso/production/dio_manager.json"
 daemon_sh="${base_app}/wcp_daemon.sh"
 
+ensure_dir() {
+    for _ed_path in "$@"; do
+        [ -d "$_ed_path" ] && continue
+        mkdir "$_ed_path" 2>/dev/null || mkdir -p "$_ed_path" 2>/dev/null || [ -d "$_ed_path" ] || return 1
+    done
+    return 0
+}
+
 if [ "${1:-}" = btstack ] && [ -e "$ram/prep.done" ] && [ -d "$ram" ]; then
     if [ ! -e "$ram/lifecycle.log" ]; then
         : > "$ram/lifecycle.log" 2>/dev/null || :
@@ -29,7 +37,7 @@ while [ ! -d "${WCP_ROOT}/ramdisk" ] && [ "$ram_wait" -lt 10 ]; do
     sleep 1 2>/dev/null || break
     ram_wait=$((ram_wait + 1))
 done
-mkdir -p "${WCP_ROOT}/ramdisk" "${WCP_ROOT}/var/run/mdnsd" 2>/dev/null || exit 1
+ensure_dir "${WCP_ROOT}/ramdisk" "${WCP_ROOT}/var" "${WCP_ROOT}/var/run" "${WCP_ROOT}/var/run/mdnsd" || exit 1
 
 lock_held=no
 tries=0
@@ -52,7 +60,7 @@ if [ "$lock_held" != yes ]; then
 fi
 trap 'rm -f "$lock_file" 2>/dev/null || :' 0 1 2 15
 
-mkdir -p "$ram" "$ram/pair_store" "$ram/dio_cfg" 2>/dev/null || exit 1
+ensure_dir "$ram" "$ram/pair_store" "$ram/dio_cfg" || exit 1
 chmod 755 "$ram" "$ram/dio_cfg" 2>/dev/null || :
 chmod 700 "$ram/pair_store" 2>/dev/null || :
 

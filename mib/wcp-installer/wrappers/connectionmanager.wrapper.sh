@@ -8,11 +8,12 @@ export LC_ALL PATH
 WCP_ROOT=${WCP_ROOT:-}
 ORIG="${WCP_ROOT}/mnt/app/eso/bin/apps/connectionmanager.orig"
 TARGET="${WCP_ROOT}/mnt/app/mhi2_wcp/bin/connectionmanager"
+DAEMON="${WCP_ROOT}/mnt/app/mhi2_wcp/wcp_daemon.sh"
 RAM="${WCP_ROOT}/ramdisk/p0916-btstack-trial"
 
 wlog() {
     if [ -d "${WCP_ROOT}/ramdisk" ]; then
-        mkdir -p "$RAM" 2>/dev/null || :
+        [ -d "$RAM" ] || mkdir "$RAM" 2>/dev/null || mkdir -p "$RAM" 2>/dev/null || :
         echo "$1" >> "$RAM/wrapper.log" 2>/dev/null || :
     fi
 }
@@ -35,6 +36,17 @@ for d in sda0 sda1 usb0 usb1; do
 done
 if [ ! -x "$TARGET" ]; then
     wlog 'connectionmanager: fallback_orig reason=missing_target'
+    exec "$ORIG" "$@"
+fi
+if [ ! -r "$DAEMON" ]; then
+    wlog 'connectionmanager: fallback_orig reason=missing_daemon'
+    exec "$ORIG" "$@"
+fi
+pf_tmp_res=$(/bin/sh "$DAEMON" gen_pf_all 2>/dev/null) || :
+[ -n "$pf_tmp_res" ] || pf_tmp_res=fail
+wlog "connectionmanager: pf_tmp=$pf_tmp_res"
+if [ ! -r "${WCP_ROOT}/tmp/pf.conf" ]; then
+    wlog 'connectionmanager: fallback_orig reason=pf_tmp_missing'
     exec "$ORIG" "$@"
 fi
 wlog 'connectionmanager: exec_target'

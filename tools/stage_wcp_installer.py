@@ -2,14 +2,13 @@
 
 import argparse
 import hashlib
-import os
 from pathlib import Path
 import re
 import shutil
 
 from build_wcp_patch import BUILD_DIR, HEADER, MAGIC, OUTPUT, PROFILES, default_patch_output, get_patch_profiles
-from build_wcp_hook_so import HOOK_PATH, default_hook_path
-from wcp_profiles import ALL_PROFILES, resolve_profile
+from build_wcp_hook_so import HOOK_PATH, default_hook_path as _default_hook_path
+from wcp_profiles import ALL_PROFILES, SUPPORTED_PROFILES, resolve_profile
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -31,34 +30,121 @@ def check_release_labels(rel: str, raw: bytes) -> None:
 
 
 # Reviewed inputs only. Never derive the allowlist from files supplied on the CLI.
-BINARY_SHA1 = {
-    'payload/btstack.wcpatch': 'a653603a3efb01ada6bb4d0c6c31be1276c90714',
-    'payload/smartphone_integrator.wcpatch': '1cad04604d2d503e226f3ea7189c3c9ded66c0ee',
-    'payload/connectionmanager.wcpatch': 'e72ca18d6ee0d36e1e0e6c4a2aaf65782ad88dc2',
+SHARED_BINARY_SHA1 = {
     'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
     'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
     'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
-    'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
-    'payload/libp0916_wcp_hook.so': '47abe820f61664344a9d7c74fc2cc4da9017ba81',
+    'payload/wcp_wifi_cfg': '934e35a500830710441254eca044cb95b2351e08',
 }
+
+
+PROFILE_TSV_KEYS = (
+    'profile_id',
+    'display_name',
+    'allowed_trains',
+    'stock_sha_btstack',
+    'stock_sha_smartphone_integrator',
+    'stock_sha_connectionmanager',
+    'target_sha_btstack',
+    'target_sha_smartphone_integrator',
+    'target_sha_connectionmanager',
+)
+
+_HARDCODED_LOCK_RE = re.compile(
+    rb'(?m)^(?:ALLOWED_TRAINS=\S+|(?:STOCK|TARGET)_SHA_(?:btstack|smartphone_integrator|connectionmanager)=[0-9a-f]{40})$'
+)
+
+
+def parse_profiles_arg(profiles_spec: str | None = None, *, profile: str = 'p0916') -> tuple[str, ...]:
+    if profiles_spec is None:
+        resolve_profile(profile)
+        return (profile,)
+    spec = profiles_spec.strip()
+    if not spec:
+        raise ValueError('--profiles must not be empty')
+    if spec.lower() == 'all':
+        return tuple(SUPPORTED_PROFILES)
+    seen: set[str] = set()
+    selected: list[str] = []
+    for raw_item in spec.split(','):
+        pid = raw_item.strip()
+        if not pid:
+            raise ValueError(f'Empty profile entry in --profiles: {profiles_spec!r}')
+        resolve_profile(pid)
+        if pid in seen:
+            raise ValueError(f'Duplicate profile in --profiles: {pid!r}')
+        seen.add(pid)
+        selected.append(pid)
+    return tuple(selected)
+
+
+def validate_profile_set_no_conflict(profiles: tuple[str, ...] | list[str]) -> None:
+    if not profiles:
+        raise ValueError('At least one profile is required')
+    resolved = [resolve_profile(p) for p in profiles]
+    for idx, a in enumerate(resolved):
+        trains_a = set(a.allowed_trains)
+        stock_a = (a.bt.sha1, a.si.sha1, a.cm.sha1)
+        for b in resolved[idx + 1:]:
+            if a.name == b.name:
+                raise ValueError(f'Duplicate profile in bundle: {a.name}')
+            overlap = trains_a & set(b.allowed_trains)
+            stock_b = (b.bt.sha1, b.si.sha1, b.cm.sha1)
+            if overlap and stock_a == stock_b:
+                raise ValueError(
+                    f'Conflicting profiles in bundle: {a.name} and {b.name} share train(s) '
+                    f'{sorted(overlap)} and identical 3x stock SHA-1s'
+                )
+
+
+def render_profile_tsv(profile: str) -> bytes:
+    fp = resolve_profile(profile)
+    patch_map = {p.name: p for p in get_patch_profiles(profile)}
+    values = {
+        'profile_id': fp.name,
+        'display_name': fp.display_name,
+        'allowed_trains': ' '.join(fp.allowed_trains),
+        'stock_sha_btstack': patch_map['btstack'].original_sha1,
+        'stock_sha_smartphone_integrator': patch_map['smartphone_integrator'].original_sha1,
+        'stock_sha_connectionmanager': patch_map['connectionmanager'].original_sha1,
+        'target_sha_btstack': patch_map['btstack'].candidate_sha1,
+        'target_sha_smartphone_integrator': patch_map['smartphone_integrator'].candidate_sha1,
+        'target_sha_connectionmanager': patch_map['connectionmanager'].candidate_sha1,
+    }
+    lines: list[str] = []
+    for key in PROFILE_TSV_KEYS:
+        val = values[key]
+        if not val or '\t' in val or '\r' in val or '\n' in val or not val.isascii():
+            raise ValueError(f'Invalid profile.tsv field {key} for {profile}: {val!r}')
+        lines.append(f'{key}\t{val}\n')
+    return ''.join(lines).encode('ascii')
+
+
+def get_profile_binary_sha1(profile: str) -> dict[str, str]:
+    fp = resolve_profile(profile)
+    prefix = f'profiles/{profile}'
+    return {
+        f'{prefix}/btstack.wcpatch': fp.artifacts.binary_sha1['payload/btstack.wcpatch'],
+        f'{prefix}/smartphone_integrator.wcpatch': fp.artifacts.binary_sha1['payload/smartphone_integrator.wcpatch'],
+        f'{prefix}/connectionmanager.wcpatch': fp.artifacts.binary_sha1['payload/connectionmanager.wcpatch'],
+        f'{prefix}/libp0916_wcp_hook.so': fp.artifacts.binary_sha1['payload/libp0916_wcp_hook.so'],
+    }
+
+
+def get_bundle_binary_sha1(profiles: tuple[str, ...] | list[str]) -> dict[str, str]:
+    out = dict(SHARED_BINARY_SHA1)
+    for pid in profiles:
+        out.update(get_profile_binary_sha1(pid))
+    return out
+
 
 PROFILE_BINARY_SHA1: dict[str, dict[str, str]] = {
-    'p0916': BINARY_SHA1,
-    'k0730_052prod': {
-        'payload/btstack.wcpatch': '40709cffa54a6314f671e52efd462e007a9d73e7',
-        'payload/smartphone_integrator.wcpatch': '3cbca8d6c2830960272c2cfa10f942c0b15acae4',
-        'payload/connectionmanager.wcpatch': '59fa6396694f5d930b9104a8afca9cea4367c61e',
-        'tools/wcp_patch': 'c6f6fa141a844a018cede22f72c08252ca396178',
-        'payload/mfi_cert': '9cb4137fa1a4eba05c503feedc728f3176e26ba4',
-        'payload/mfi_signer': 'd8d1b54b8f1b8c36726c3f11fb7502d710c7a138',
-        'payload/wcp_wifi_cfg': 'b02e1355ad80d234d1a5b8922fbd110fbd9a81aa',
-        'payload/libp0916_wcp_hook.so': '411736823ef68a093a189710d505a38df9bd12ae',
-    },
+    p: get_bundle_binary_sha1((p,)) for p in SUPPORTED_PROFILES
 }
+BINARY_SHA1 = PROFILE_BINARY_SHA1['p0916']
 
 PROFILE_ALLOWED_TRAINS: dict[str, str] = {
-    'p0916': 'MHI2_CN_AU37x_P0916 MHI2_CN_AU37x_P1003',
-    'k0730_052prod': 'MHI2_CN_AUG22_K0730',
+    p: ' '.join(resolve_profile(p).allowed_trains) for p in SUPPORTED_PROFILES
 }
 
 
@@ -67,12 +153,9 @@ def get_binary_sha1(profile: str = 'p0916') -> dict[str, str]:
     return PROFILE_BINARY_SHA1[profile]
 
 
-def _replace_installer_line(installer: bytes, key: str, value: str) -> bytes:
-    pattern = re.compile(rf'(?m)^{re.escape(key)}=[^\n]*$'.encode('ascii'))
-    updated, count = pattern.subn(f'{key}={value}'.encode('ascii'), installer)
-    if count != 1:
-        raise ValueError(f'Installer expected exactly one {key}= line, found {count}')
-    return updated
+default_hook_path = _default_hook_path
+
+
 TEXT_FILES = (
     'wrappers/btstack.wrapper.sh', 'wrappers/smartphone_integrator.wrapper.sh',
     'wrappers/connectionmanager.wrapper.sh', 'runtime/wcp_prep_ram.sh', 'runtime/wcp_daemon.sh',
@@ -84,6 +167,7 @@ ALLOWED_BUNDLE_ENTRIES = {
     'manifest.txt',
     'ACTION.txt',
     'payload',
+    'profiles',
     'tools',
     'wrappers',
     'runtime',
@@ -104,6 +188,7 @@ PROTECTED_NAMES = {
     'mhi2_wcp_cores',
     'mhi2_wcp_pair_bak',
     'p0916-public',
+    'p0916-wiki',
     'local',
     'native',
     'tools',
@@ -156,43 +241,62 @@ def read_lf_checked(src: Path) -> bytes:
     return raw
 
 
-def stage_bundle(out_dir: Path, *, action='CHECK', patch_dir=None,
+def stage_bundle(out_dir: Path, *, action='INSTALL', step2_dir=None,
                  cert=BUILD_DIR / 'mfi_cert', signer=BUILD_DIR / 'mfi_signer',
-                 wifi_cfg=BUILD_DIR / 'wcp_wifi_cfg', hook=None, profile: str = 'p0916'):
-    resolve_profile(profile)
+                 wifi_cfg=BUILD_DIR / 'wcp_wifi_cfg', hook=None,
+                 profile: str = 'p0916', profiles: tuple[str, ...] | list[str] | str | None = None):
+    if profiles is not None:
+        selected = parse_profiles_arg(profiles) if isinstance(profiles, str) else tuple(profiles)
+        if not selected:
+            raise ValueError('profiles must not be empty')
+        for pid in selected:
+            resolve_profile(pid)
+    else:
+        resolve_profile(profile)
+        selected = (profile,)
+    if len(selected) > 1 and (step2_dir is not None or hook is not None):
+        raise ValueError('--patch-dir / --hook overrides only apply to single-profile staging')
+    validate_profile_set_no_conflict(selected)
     validate_safe_out_dir(out_dir)
     if action not in VALID_ACTIONS:
         raise ValueError('Invalid installer action')
-    patch_profiles = get_patch_profiles(profile)
-    binary_sha1 = get_binary_sha1(profile)
-    p_dir = patch_dir if patch_dir is not None else default_patch_output(profile)
-    hook_path = hook if hook is not None else default_hook_path(profile)
-    inputs = {f'payload/{p.name}.wcpatch': p_dir / f'{p.name}.wcpatch' for p in patch_profiles}
-    inputs.update({
-        'tools/wcp_patch': p_dir / 'wcp_patch',
-        'payload/mfi_cert': cert, 'payload/mfi_signer': signer,
-        'payload/wcp_wifi_cfg': wifi_cfg, 'payload/libp0916_wcp_hook.so': hook_path,
-    })
+
+    shared_patch_dir = step2_dir if step2_dir is not None else default_patch_output(selected[0])
+    inputs: dict[str, Path] = {
+        'tools/wcp_patch': shared_patch_dir / 'wcp_patch',
+        'payload/mfi_cert': cert,
+        'payload/mfi_signer': signer,
+        'payload/wcp_wifi_cfg': wifi_cfg,
+    }
+    expected_sha1 = get_bundle_binary_sha1(selected)
+
+    for pid in selected:
+        pdir = step2_dir if (step2_dir is not None and len(selected) == 1) else default_patch_output(pid)
+        hpath = hook if (hook is not None and len(selected) == 1) else default_hook_path(pid)
+        for p in get_patch_profiles(pid):
+            inputs[f'profiles/{pid}/{p.name}.wcpatch'] = pdir / f'{p.name}.wcpatch'
+        inputs[f'profiles/{pid}/libp0916_wcp_hook.so'] = hpath
+
     # Validate everything before touching a recognized existing bundle.
     files = {rel: path.read_bytes() for rel, path in inputs.items()}
     for rel, raw in files.items():
-        if sha1_bytes(raw) != binary_sha1[rel]:
-            raise ValueError(f'Unapproved {profile} binary or delta: {rel}')
+        if sha1_bytes(raw) != expected_sha1[rel]:
+            raise ValueError(f'Unapproved binary or delta: {rel}')
+
+    for pid in selected:
+        for p in get_patch_profiles(pid):
+            rel = f'profiles/{pid}/{p.name}.wcpatch'
+            magic, _, _, _, old, new = HEADER.unpack_from(files[rel])
+            if (magic, old.hex(), new.hex()) != (MAGIC, p.original_sha1, p.candidate_sha1):
+                raise ValueError(f'WCPATCH1 profile mismatch: {pid}/{p.name}')
+        files[f'profiles/{pid}/profile.tsv'] = render_profile_tsv(pid)
+
     installer = read_lf_checked(PKG_SRC / 'wcp_installer.sh')
     if installer.count(MANIFEST_PIN) != 1:
         raise ValueError('Installer needs exactly one manifest pin')
-    if profile != 'p0916':
-        installer = _replace_installer_line(installer, 'ALLOWED_TRAINS', f"'{PROFILE_ALLOWED_TRAINS[profile]}'")
-        for p in patch_profiles:
-            installer = _replace_installer_line(installer, f'STOCK_SHA_{p.name}', p.original_sha1)
-            installer = _replace_installer_line(installer, f'TARGET_SHA_{p.name}', p.candidate_sha1)
-    for p in patch_profiles:
-        magic, _, _, _, old, new = HEADER.unpack_from(files[f'payload/{p.name}.wcpatch'])
-        if (magic, old.hex(), new.hex()) != (MAGIC, p.original_sha1, p.candidate_sha1):
-            raise ValueError(f'WCPATCH1 profile mismatch: {p.name}')
-        for key, digest in [('STOCK', old.hex()), ('TARGET', new.hex())]:
-            if f'{key}_SHA_{p.name}={digest}'.encode('ascii') not in installer.splitlines():
-                raise ValueError(f'Installer profile mismatch: {key} {p.name}')
+    if _HARDCODED_LOCK_RE.search(installer):
+        raise ValueError('Installer must not contain hardcoded firmware train or SHA-1 locks')
+
     files.update({rel: read_lf_checked(PKG_SRC / rel) for rel in TEXT_FILES})
     manifest = ''.join(f'{sha1_bytes(data)}  {rel}\n' for rel, data in files.items()).encode('ascii')
     files['manifest.txt'] = manifest
@@ -217,26 +321,31 @@ def stage_bundle(out_dir: Path, *, action='CHECK', patch_dir=None,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out', required=True, type=Path, help='Output directory (e.g. <SD_CARD>/mod/mhi2_wcp)')
-    parser.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='firmware profile (default: p0916)')
-    parser.add_argument('--action', default='CHECK', choices=VALID_ACTIONS, help='ACTION.txt value')
-    parser.add_argument('--patch-dir', type=Path, default=None, help='Directory containing wcp_patch and the deltas')
+    parser.add_argument('--out', required=True, type=Path, help='Output directory (e.g. E:/mod/mhi2_wcp)')
+    prof_grp = parser.add_mutually_exclusive_group()
+    prof_grp.add_argument('--profile', choices=ALL_PROFILES, default='p0916', help='single firmware profile (default: p0916)')
+    prof_grp.add_argument('--profiles', default=None, help='comma-separated profile IDs or "all"')
+    parser.add_argument('--action', default='INSTALL', choices=VALID_ACTIONS, help='ACTION.txt value (default: INSTALL)')
+    parser.add_argument('--patch-dir', type=Path, default=None, help='Directory containing wcp_patch and the deltas (single profile only)')
+    parser.add_argument('--step2-dir', dest='patch_dir', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--cert', type=Path, default=BUILD_DIR / 'mfi_cert')
     parser.add_argument('--signer', type=Path, default=BUILD_DIR / 'mfi_signer')
     parser.add_argument('--wifi-cfg', type=Path, default=BUILD_DIR / 'wcp_wifi_cfg')
     parser.add_argument('--hook', type=Path, default=None)
     args = parser.parse_args()
 
-    files = stage_bundle(args.out, action=args.action, patch_dir=args.patch_dir,
+    selected = parse_profiles_arg(args.profiles, profile=args.profile)
+    files = stage_bundle(args.out, action=args.action, step2_dir=args.patch_dir,
                          cert=args.cert, signer=args.signer, wifi_cfg=args.wifi_cfg,
-                         hook=args.hook, profile=args.profile)
-    binary_sha1 = get_binary_sha1(args.profile)
-    print(f'Staged mhi2_wcp [{args.profile}] bundle at {args.out}')
+                         hook=args.hook, profiles=selected)
+    binary_sha1 = get_bundle_binary_sha1(selected)
+    print(f'Staged mhi2_wcp [{",".join(selected)}] bundle at {args.out}')
+    print(f'Profiles         : {len(selected)} ({", ".join(selected)})')
     print(f'Manifest entries : {len(files["manifest.txt"].splitlines())}')
     print(f'Bundle bytes     : {sum(map(len, files.values()))}')
     print(f'ACTION.txt       : {args.action}')
     for rel in binary_sha1:
-        print(f'  {rel:40s} size={len(files[rel]):8d} B sha1={sha1_bytes(files[rel])}')
+        print(f'  {rel:52s} size={len(files[rel]):8d} B sha1={sha1_bytes(files[rel])}')
 
 
 if __name__ == '__main__':
