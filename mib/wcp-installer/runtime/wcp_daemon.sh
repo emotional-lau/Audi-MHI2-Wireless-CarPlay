@@ -136,7 +136,9 @@ if [ -r "$ram/daemon.pid" ]; then
     fi
 fi
 echo "$$" > "$ram/daemon.pid" || exit 1
-trap 'rm -f "$ram/daemon.pid" 2>/dev/null || :' 0 1 2 15
+trap 'rm -f "$ram/daemon.pid" 2>/dev/null || :' 0 1 2
+# The uninstaller sends TERM and then restores the stock pf rules, so really exit.
+trap 'exit 143' 15
 
 daemon_log "wcp_daemon_started pid=$$"
 if [ "${WCP_SKIP_BOOT_STAGGER:-0}" != 1 ]; then
@@ -482,6 +484,7 @@ build_pf_wireless_conf() {
                     print "block drop in quick on $wlan_if inet6 proto {udp,tcp} from any to ($wlan_if) port domain"
                     inserted_dns = 1
                 }
+                skip_more = ($0 ~ /\\[ \t]*$/)
                 next
             }
             if (!inserted_nosim && n ~ /^anchor "?dns_data"? / && index(n, " out on ")) {
@@ -523,10 +526,13 @@ load_pf_wireless() {
     fi
     if "$pfctl_bin" -nf "$ram/pf.wireless.conf" >"$ram/pf.err" 2>&1 && "$pfctl_bin" -f "$ram/pf.wireless.conf" >"$ram/pf.err" 2>&1; then
         pf_loaded_by_us=yes
-        if [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
+        # Only on the first load: a later reload must not overwrite anchor rules
+        # that connectionmanager may have set for the active data connection.
+        if [ "$pf_anchors_set" != yes ] && [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
             "$pfctl_bin" -a dns_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
             "$pfctl_bin" -a wlan_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
             "$pfctl_bin" -a mmi_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+            pf_anchors_set=yes
         fi
         ifconfig pflog0 down >/dev/null 2>&1 || :
         daemon_log "pf_wireless=loaded $pf_build_note"
@@ -550,6 +556,7 @@ uap_mac_hex=
 uap_mac_colon=
 wifi_ie_slot=
 pf_loaded_by_us=no
+pf_anchors_set=no
 ie_loaded_by_us=no
 ie_no_slot_logged=no
 wlan_silent_logged=no
