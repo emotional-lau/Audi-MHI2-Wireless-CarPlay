@@ -61,6 +61,8 @@ if [ -n "$out_dir" ] && [ -d "$out_dir" ]; then
         if [ -x "$pf_bin" ]; then
             "$pf_bin" -sr 2>&1 || :
         fi
+        echo '[pf.conf source: wlan rules]'
+        awk '/wlan_if|ppp_if|ecm_if|altq/ { print NR ": " $0 }' "${WCP_ROOT}/etc/pf.conf" 2>&1 || :
         echo '[Forensics & Sloginfo]'
         core_dir="${WCP_ROOT}/mnt/ota/system/core"
         if [ -d "$core_dir" ]; then
