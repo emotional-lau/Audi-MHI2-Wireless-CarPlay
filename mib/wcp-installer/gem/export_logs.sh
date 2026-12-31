@@ -51,7 +51,13 @@ if [ -n "$out_dir" ] && [ -d "$out_dir" ]; then
         df -k "${WCP_ROOT}/ramdisk" 2>&1 || :
         ls -la "$ram" 2>&1 || :
         echo '[Processes]'
-        pidin -F '%a %e %n' 2>/dev/null | awk '$3 ~ /(^|\/)(servicemgrmibhigh|connectivity_launcher|btstack(\.orig)?|bluetooth|connectionmanager(\.orig)?|smartphone_integrator(\.orig)?|dio_manager|mfi_signer|mfi_cert|wcp_daemon|mdnsd|altscreen_render|maneuver_render)$/ {print}' || :
+        pidin -F '%a %e %n' 2>/dev/null | awk '$3 ~ /(^|\/)(servicemgrmibhigh|connectivity_launcher|btstack(\.orig)?|bluetooth|connectionmanager(\.orig)?|smartphone_integrator(\.orig)?|dio_manager|mfi_signer|mfi_cert|wcp_daemon|mdnsd|altscreen_render|maneuver_render|cursor_render)$/ {print}' || :
+        echo '[Touchpad cursor]'
+        for cursor_log in /tmp/cursor_render.log /tmp/touch_cursor.log /tmp/touch_pinch.log; do
+            [ -r "${WCP_ROOT}$cursor_log" ] || continue
+            echo "$cursor_log"
+            tail -n 40 "${WCP_ROOT}$cursor_log" 2>/dev/null || :
+        done
         echo '[Wi-Fi & PF]'
         if [ -x "$uap_bin" ]; then
             "$uap_bin" -i uap0 sys_cfg_bss_status 2>&1 || :

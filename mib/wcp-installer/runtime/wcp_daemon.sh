@@ -915,6 +915,7 @@ snap_sd_if_armed
 ensure_vc_renderers_once() {
     vc_rgd=skipped
     vc_alt=skipped
+    vc_cursor=skipped
     vc_pids=$(pidin -F '%a %n' 2>/dev/null)
     if [ ! -f "${WCP_ROOT}/mnt/app/rgd_disable" ] && [ -x "${WCP_ROOT}/mnt/app/eso/hmi/lib/rgd_render_sup.sh" ]; then
         if echo "$vc_pids" | awk '$2 ~ /(^|\/)maneuver_render$/ { f = 1 } END { exit f ? 0 : 1 }'; then
@@ -935,7 +936,19 @@ ensure_vc_renderers_once() {
         fi
     fi
     vc_pids=
-    daemon_log "vc_renderers rgd=$vc_rgd alt=$vc_alt"
+    vc_pids=$(pidin -F '%a %n' 2>/dev/null)
+    # top11r's touchpad ring is started only by its mm-ipod shim, i.e. by a cable session.
+    vc_cursor_sup="${WCP_ROOT}/mnt/app/eso/hmi/lib/cursor_render_sup.sh"
+    if [ -f "${WCP_ROOT}/mnt/app/eso/hmi/lsd/jars/touch_cursor.jar" ] && [ -x "$vc_cursor_sup" ]; then
+        if echo "$vc_pids" | awk '$2 ~ /(^|\/)cursor_render$/ { f = 1 } END { exit f ? 0 : 1 }'; then
+            vc_cursor=present
+        else
+            /bin/sh "$vc_cursor_sup" </dev/null >/dev/null 2>&1 &
+            vc_cursor=started
+        fi
+    fi
+    vc_pids=
+    daemon_log "vc_renderers rgd=$vc_rgd alt=$vc_alt cursor=$vc_cursor"
 }
 
 ensure_vc_renderers_once
