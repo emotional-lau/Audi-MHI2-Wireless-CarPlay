@@ -17,14 +17,27 @@
 
 /* Patched at 0x163528: bl 0x114b98 (_ZN8servmngt4initEiPPKc), strictly after
  * main()'s CustomerUpdate env setup at 0x1636bc..0x1636e4.
- * Preserves argc/argv (r0/r1) and tail-calls servmngt::init, returning to 0x16352c. */
+ * Preserves argc/argv (r0/r1) and tail-calls servmngt::init, returning to 0x16352c.
+ *
+ * OSAL watcher (MU1438): servmngt::init must run first. It creates osal::Osal, which
+ * creates the osal::Thread TLS key (Thread::init -> TLS::createKey). A thread started
+ * earlier aborts in threadWrapper() with "Key is not initialised!". */
 .global p0916_si_main_hook
 .type p0916_si_main_hook, %function
 p0916_si_main_hook:
+#if WCP_SI_WATCHER_USE_OSAL_THREAD
+    push {r4, lr}
+    bl p0916_si_servmngt_init
+    mov r4, r0
+    bl p0916_si_on_main_start
+    mov r0, r4
+    pop {r4, pc}
+#else
     push {r0-r3, r4, lr}
     bl p0916_si_on_main_start
     pop {r0-r3, r4, lr}
     b p0916_si_servmngt_init
+#endif
 .size p0916_si_main_hook, .-p0916_si_main_hook
 
 /* Patched at 0x18c5e0: bl 0x114604 (_ZN4osal10ProcessTNG5startEv).

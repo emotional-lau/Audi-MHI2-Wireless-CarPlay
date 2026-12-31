@@ -613,6 +613,9 @@ def verify_all(stock_si: Path, zig: str, profile: str = 'p0916'):
         ctor_evs = [ev for ev in fix.events if ev[0] == 'util_thread_ctor']
         start_evs = [ev for ev in fix.events if ev[0] == 'osal_thread_start']
         assert len(ctor_evs) == 1 and len(start_evs) == 1
+        # servmngt::init creates the OSAL thread TLS key, so the watcher must start after it
+        order = [ev[0] for ev in fix.events]
+        assert order.index('servmngt_init') < order.index('osal_thread_start')
         assert ctor_evs[0][1] == start_evs[0][1]
         if 'si_watcher_run' in syms:
             assert ctor_evs[0][6] == syms['si_watcher_run']
