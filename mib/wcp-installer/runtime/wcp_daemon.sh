@@ -136,7 +136,9 @@ if [ -r "$ram/daemon.pid" ]; then
     fi
 fi
 echo "$$" > "$ram/daemon.pid" || exit 1
-trap 'rm -f "$ram/daemon.pid" 2>/dev/null || :' 0 1 2 15
+trap 'rm -f "$ram/daemon.pid" 2>/dev/null || :' 0 1 2
+# The uninstaller sends TERM and then restores the stock pf rules, so really exit.
+trap 'exit 143' 15
 
 daemon_log "wcp_daemon_started pid=$$"
 if [ "${WCP_SKIP_BOOT_STAGGER:-0}" != 1 ]; then
@@ -436,46 +438,117 @@ probe_wlan_active() {
 
 build_pf_wireless_conf() {
     pf_src="${WCP_ROOT}/etc/pf.conf"
+    pf_build_note=no_source
     [ -r "$pf_src" ] || return 1
-    awk '
+    # K3344 words some stock rules differently, so match on the parts that matter.
+    # If the final wlan block rule is not recognised, open the ports ahead of the
+    # first filter rule instead.
+    if awk '
+        { n = $0; gsub(/[ \t]+/, " ", n) }
+        index(n, "block") == 1 && index(n, "in quick on $wlan_if from any to ($wlan_if)") { f = 1 }
+        END { exit f ? 0 : 1 }' "$pf_src"; then
+        pf_wlan_mode=anchor
+    else
+        pf_wlan_mode=top
+    fi
+    awk -v mode="$pf_wlan_mode" -v note="$1.note" '
         {
-            if (/^[ \t]*(altq|queue)[ \t]/) {
+            sub(/\r$/, "")
+            if (skip_more) {
+                skip_more = ($0 ~ /\\[ \t]*$/)
+                next
+            }
+            if ($0 ~ /^[ \t]*(altq|queue)[ \t]/) {
                 dropped_altq++
+                skip_more = ($0 ~ /\\[ \t]*$/)
                 next
             }
-            if (!inserted_dns && $0 == "pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)") {
-                print "block drop in quick on $wlan_if inet proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain"
-                print "block drop in quick on $wlan_if inet6 proto {udp,tcp} from any to ($wlan_if) port domain"
-                inserted_dns = 1
-                next
-            }
-            if (!inserted_wlan && $0 == "block in quick on $wlan_if from any to ($wlan_if)") {
-                print "pass in quick on $wlan_if inet proto udp from any to 224.0.0.251 port 5353"
-                print "pass in quick on $wlan_if inet6 proto udp from any to FF02::FB port 5353"
-                print "pass in quick on $wlan_if inet6 proto ipv6-icmp all keep state allow-opts"
-                print "pass in quick on $wlan_if proto tcp from any to ($wlan_if) port { 5000:5001, 5010, 6000:6001, 6030:6032, 6100, 6200, 7000:7001, 7100 } keep state allow-opts"
-                print "pass in quick on $wlan_if proto tcp from any port 5001 to ($wlan_if) keep state allow-opts"
-                print "pass in quick on $wlan_if proto udp from any to ($wlan_if) port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts"
+            n = $0
+            gsub(/[ \t]+/, " ", n)
+            sub(/^ /, "", n)
+            wif = ""
+            if (mode == "top" && n ~ /^(pass|block|anchor) /) wif = "uap0"
+            if (mode == "anchor" && index(n, "block") == 1 && index(n, "in quick on $wlan_if from any to ($wlan_if)")) wif = "$wlan_if"
+            if (!inserted_wlan && wif != "") {
+                print "pass in quick on " wif " inet proto udp from any to 224.0.0.251 port 5353"
+                print "pass in quick on " wif " inet6 proto udp from any to FF02::FB port 5353"
+                print "pass in quick on " wif " inet6 proto ipv6-icmp all keep state allow-opts"
+                print "pass in quick on " wif " proto tcp from any to (" wif ") port { 5000:5001, 5010, 6000:6001, 6030:6032, 6100, 6200, 7000:7001, 7100 } keep state allow-opts"
+                print "pass in quick on " wif " proto tcp from any port 5001 to (" wif ") keep state allow-opts"
+                print "pass in quick on " wif " proto udp from any to (" wif ") port { 5001, 5020, 5353, 6000:6003, 6010:6011, 6020:6021, 7010:7011, 7070:7071 } keep state allow-opts"
                 inserted_wlan = 1
             }
-            if (!inserted_nosim && $0 == "anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>") {
+            if (index(n, "pass in quick on $wlan_if ") == 1 && index(n, "to ($wlan_if) port domain")) {
+                if (!inserted_dns) {
+                    print "block drop in quick on $wlan_if inet proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain"
+                    print "block drop in quick on $wlan_if inet6 proto {udp,tcp} from any to ($wlan_if) port domain"
+                    inserted_dns = 1
+                }
+                skip_more = ($0 ~ /\\[ \t]*$/)
+                next
+            }
+            if (!inserted_nosim && n ~ /^anchor "?dns_data"? / && index(n, " out on ")) {
                 print "block drop out quick on $ppp_if from ($ppp_if) to <dns_server>"
                 print "block drop out quick on $ecm_if from ($ecm_if) to <dns_server>"
                 print "block drop in quick on $wlan_if from ($wlan_if:network) to any"
                 inserted_nosim = 1
             }
-            if (!inserted_mmi && $0 == "anchor mmi_data out on $ppp_if from ($ppp_if) to any") {
+            if (!inserted_mmi && n ~ /^anchor "?mmi_data"? / && index(n, " out on ")) {
                 print "block drop out quick on $ppp_if from ($ppp_if) to any"
                 print "block drop out quick on $ecm_if from ($ecm_if) to any"
                 inserted_mmi = 1
             }
-            sub(/[ \t]+queue\([^)]*\)/, "")
+            sub(/[ \t]+queue[ \t]*\([^)]*\)/, "")
             sub(/[ \t]+queue[ \t]+[A-Za-z0-9_]+/, "")
             print $0
         }
         END {
-            if (!inserted_dns || !inserted_wlan || !inserted_nosim || !inserted_mmi || !dropped_altq) exit 1
+            print "mode=" mode " dns=" (inserted_dns + 0) " wlan=" (inserted_wlan + 0) " nosim=" (inserted_nosim + 0) " mmi=" (inserted_mmi + 0) " altq=" (dropped_altq + 0) > note
+            if (!inserted_wlan) exit 1
         }' "$pf_src" > "$1"
+    pf_build_rc=$?
+    pf_build_note=$(cat "$1.note" 2>/dev/null)
+    rm -f "$1.note" 2>/dev/null || :
+    return $pf_build_rc
+}
+
+# Build, check and load the wireless rules; the stock rules stay when any step fails.
+load_pf_wireless() {
+    [ -x "$pfctl_bin" ] || {
+        [ "${pf_last_state:-}" = no_pfctl ] || daemon_log 'pf_wireless=no_pfctl'
+        pf_last_state=no_pfctl
+        return 1
+    }
+    if ! build_pf_wireless_conf "$ram/pf.wireless.conf"; then
+        [ "${pf_last_state:-}" = build_fail ] || daemon_log "pf_wireless=build_fail $pf_build_note"
+        pf_last_state=build_fail
+        return 1
+    fi
+    if "$pfctl_bin" -nf "$ram/pf.wireless.conf" >"$ram/pf.err" 2>&1 && "$pfctl_bin" -f "$ram/pf.wireless.conf" >"$ram/pf.err" 2>&1; then
+        pf_loaded_by_us=yes
+        # Only on the first load: a later reload must not overwrite anchor rules
+        # that connectionmanager may have set for the active data connection.
+        if [ "$pf_anchors_set" != yes ] && [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
+            "$pfctl_bin" -a dns_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+            "$pfctl_bin" -a wlan_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+            "$pfctl_bin" -a mmi_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
+            pf_anchors_set=yes
+        fi
+        ifconfig pflog0 down >/dev/null 2>&1 || :
+        daemon_log "pf_wireless=loaded $pf_build_note"
+        pf_last_state=loaded
+        return 0
+    fi
+    if [ "${pf_last_state:-}" != load_fail ]; then
+        daemon_log "pf_wireless=load_fail $pf_build_note"
+        awk 'NR <= 5 { print "pf_err " $0 }' "$ram/pf.err" >> "$ram/daemon.log" 2>/dev/null || :
+    fi
+    pf_last_state=load_fail
+    return 1
+}
+
+pf_rules_active() {
+    "$pfctl_bin" -sr 2>/dev/null | awk '/^pass in/ && / uap0 / && / proto tcp / && /5000/ { f = 1 } END { exit f ? 0 : 1 }'
 }
 
 wifi_channel=
@@ -483,6 +556,7 @@ uap_mac_hex=
 uap_mac_colon=
 wifi_ie_slot=
 pf_loaded_by_us=no
+pf_anchors_set=no
 ie_loaded_by_us=no
 ie_no_slot_logged=no
 wlan_silent_logged=no
@@ -773,19 +847,8 @@ setup_wireless_ap() {
 
     ensure_wifi_ie || :
 
-    if [ "$pf_loaded_by_us" != yes ] && [ -x "$pfctl_bin" ] && build_pf_wireless_conf "$ram/pf.wireless.conf"; then
-        if "$pfctl_bin" -nf "$ram/pf.wireless.conf" >/dev/null 2>&1 && "$pfctl_bin" -f "$ram/pf.wireless.conf" >/dev/null 2>&1; then
-            pf_loaded_by_us=yes
-            if [ -r "${WCP_ROOT}/etc/pf.data.default" ]; then
-                "$pfctl_bin" -a dns_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
-                "$pfctl_bin" -a wlan_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
-                "$pfctl_bin" -a mmi_data -f "${WCP_ROOT}/etc/pf.data.default" >/dev/null 2>&1 || :
-            fi
-            ifconfig pflog0 down >/dev/null 2>&1 || :
-            daemon_log 'pf_wireless=loaded'
-        else
-            daemon_log 'pf_wireless=load_fail'
-        fi
+    if [ "$pf_loaded_by_us" != yes ]; then
+        load_pf_wireless || :
     fi
 }
 
@@ -859,6 +922,7 @@ snap_sd_if_armed
 ensure_vc_renderers_once() {
     vc_rgd=skipped
     vc_alt=skipped
+    vc_cursor=skipped
     vc_pids=$(pidin -F '%a %n' 2>/dev/null)
     if [ ! -f "${WCP_ROOT}/mnt/app/rgd_disable" ] && [ -x "${WCP_ROOT}/mnt/app/eso/hmi/lib/rgd_render_sup.sh" ]; then
         if echo "$vc_pids" | awk '$2 ~ /(^|\/)maneuver_render$/ { f = 1 } END { exit f ? 0 : 1 }'; then
@@ -879,7 +943,19 @@ ensure_vc_renderers_once() {
         fi
     fi
     vc_pids=
-    daemon_log "vc_renderers rgd=$vc_rgd alt=$vc_alt"
+    vc_pids=$(pidin -F '%a %n' 2>/dev/null)
+    # top11r's touchpad ring is started only by its mm-ipod shim, i.e. by a cable session.
+    vc_cursor_sup="${WCP_ROOT}/mnt/app/eso/hmi/lib/cursor_render_sup.sh"
+    if [ -f "${WCP_ROOT}/mnt/app/eso/hmi/lsd/jars/touch_cursor.jar" ] && [ -x "$vc_cursor_sup" ]; then
+        if echo "$vc_pids" | awk '$2 ~ /(^|\/)cursor_render$/ { f = 1 } END { exit f ? 0 : 1 }'; then
+            vc_cursor=present
+        else
+            /bin/sh "$vc_cursor_sup" </dev/null >/dev/null 2>&1 &
+            vc_cursor=started
+        fi
+    fi
+    vc_pids=
+    daemon_log "vc_renderers rgd=$vc_rgd alt=$vc_alt cursor=$vc_cursor"
 }
 
 ensure_vc_renderers_once
@@ -916,6 +992,13 @@ while [ ! -f "$ram/daemon.stop" ]; do
     elif [ "$uap_ready" = yes ] && [ -x "$uaputl_bin" ] && [ ! -f "$ram/sta.ready" ]; then
         if "$uaputl_bin" -i uap0 sta_list 2>&1 | awk '{ sub(/\r$/, ""); if ($0 ~ /^Number of STA = [0-9]+/) { sub(/^Number of STA = /, ""); if (($0 + 0) >= 1) ok = 1 } } END { exit ok ? 0 : 1 }' && [ -s "${WCP_ROOT}/ramdisk/dnsmasq.leases" ]; then
             : > "$ram/sta.ready" 2>/dev/null || :
+        fi
+    fi
+
+    # connectionmanager can reload the stock rules when the network state changes.
+    if [ $((tick % 5)) -eq 2 ] && [ "$uap_ready" = yes ] && [ -x "$pfctl_bin" ] && [ ! -f "$ram/wcp_airplay.active" ]; then
+        if ! pf_rules_active; then
+            load_pf_wireless || :
         fi
     fi
 

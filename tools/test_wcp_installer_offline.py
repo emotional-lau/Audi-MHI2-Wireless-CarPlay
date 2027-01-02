@@ -189,6 +189,80 @@ def run_static_checks(sh_bin: str):
     print(f'PASS: Static checks passed on {len(all_files)} wcp-installer files.')
 
 
+PF_CONF_LINES = (
+    'altq on $wlan_if cbq bandwidth 54Mb queue { control_out }',
+    'queue control_out bandwidth 10%',
+    'pass in quick on $wlan_if proto {udp,tcp} from ($wlan_if:network) to ($wlan_if) port domain keep state allow-opts queue(control_out, control_ack)',
+    'block in quick on $wlan_if from any to ($wlan_if)',
+    'anchor dns_data out on $ppp_if from ($ppp_if) to <dns_server>',
+    'anchor mmi_data out on $ppp_if from ($ppp_if) to any',
+)
+
+
+def test_pf_wireless_variants(sh_bin: str):
+    """build_pf_wireless_conf must open the CarPlay ports whatever the stock wording of the rules."""
+    daemon = (PKG_SRC / 'runtime' / 'wcp_daemon.sh').read_text(encoding='utf-8')
+    start = daemon.index('build_pf_wireless_conf() {')
+    func = daemon[start:daemon.index('\n}\n', start) + 3]
+    base = '\n'.join(PF_CONF_LINES) + '\n'
+    block = PF_CONF_LINES[3] + '\n'
+    variants = {
+        'queue on DNS rule': (base, 'mode=anchor dns=1 wlan=1 nosim=1 mmi=1 altq=2'),
+        # K3344 /etc/pf.conf line 113 has no queue(...) suffix
+        'K3344, no queue on DNS rule': (
+            base.replace(' queue(control_out, control_ack)', ''), 'mode=anchor dns=1 wlan=1 nosim=1 mmi=1 altq=2'),
+        'block drop and extra spaces': (
+            base.replace('block in quick', 'block drop in  quick'), 'mode=anchor dns=1 wlan=1 nosim=1 mmi=1 altq=2'),
+        'DNS rule continued on a second line': (
+            base.replace(' keep state allow-opts queue(', ' \\\n    keep state allow-opts queue('),
+            'mode=anchor dns=1 wlan=1 nosim=1 mmi=1 altq=2'),
+        'no final block rule': (base.replace(block, ''), 'mode=top dns=1 wlan=1 nosim=1 mmi=1 altq=2'),
+    }
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        root = Path(td)
+        (root / 'etc').mkdir()
+        script = root / 'build.sh'
+        script.write_text(func + 'build_pf_wireless_conf "$WCP_ROOT/out.conf" && echo "$pf_build_note"\n',
+                          encoding='utf-8', newline='\n')
+        for name, (conf, note) in variants.items():
+            (root / 'etc/pf.conf').write_text(conf, encoding='utf-8', newline='\n')
+            res = subprocess.run([sh_bin, script.as_posix()], env={**os.environ, 'WCP_ROOT': root.as_posix()},
+                                 capture_output=True, text=True)
+            assert res.returncode == 0 and res.stdout.strip() == note, (name, res)
+            out = (root / 'out.conf').read_text(encoding='utf-8')
+            assert 'port { 5000:5001,' in out and 'queue' not in out, (name, out)
+            assert not any(ln.lstrip().startswith('keep state') for ln in out.splitlines()), (name, out)
+            if block in out:
+                assert out.index('port { 5000:5001,') < out.index(block), (name, out)
+    print(f'PASS: wireless pf rules built from {len(variants)} pf.conf variants.')
+
+
+def test_pf_reload_keeps_anchors(sh_bin: str):
+    """A reload after a stock restore must not reset the data anchors again."""
+    daemon = (PKG_SRC / 'runtime' / 'wcp_daemon.sh').read_text(encoding='utf-8')
+    funcs = daemon[daemon.index('build_pf_wireless_conf() {'):daemon.index('pf_rules_active() {')]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        root = Path(td)
+        (root / 'etc').mkdir()
+        (root / 'etc/pf.conf').write_text('\n'.join(PF_CONF_LINES) + '\n', encoding='utf-8', newline='\n')
+        (root / 'etc/pf.data.default').write_text('', encoding='utf-8')
+        pfctl = root / 'pfctl'
+        pfctl.write_text('#!/bin/sh\necho "$*" >> "$WCP_ROOT/pfctl.log"\n', encoding='utf-8', newline='\n')
+        pfctl.chmod(0o755)
+        script = root / 'load.sh'
+        script.write_text('ram=$WCP_ROOT\npfctl_bin=$WCP_ROOT/pfctl\npf_anchors_set=no\n'
+                          'daemon_log() { :; }\nifconfig() { :; }\n' + funcs +
+                          'load_pf_wireless && load_pf_wireless\n', encoding='utf-8', newline='\n')
+        res = subprocess.run([sh_bin, script.as_posix()], env={**os.environ, 'WCP_ROOT': root.as_posix()},
+                             capture_output=True, text=True)
+        assert res.returncode == 0, res
+        calls = (root / 'pfctl.log').read_text(encoding='utf-8').splitlines()
+        assert sum(c.startswith('-f ') for c in calls) == 2, calls
+        for anchor in ('dns_data', 'wlan_data', 'mmi_data'):
+            assert sum(c.startswith(f'-a {anchor} ') for c in calls) == 1, calls
+    print('PASS: pf reload keeps the data anchors.')
+
+
 def write_mock_tools(mock_bin: Path, root: Path):
     mock_bin.mkdir(parents=True, exist_ok=True)
     state_file = root / '.mock_app_mode'
@@ -1710,6 +1784,8 @@ def main():
         parser.error('pass stock appimg directory or set P0916_APPIMG')
     sh_bin = find_posix_sh()
     run_static_checks(sh_bin)
+    test_pf_wireless_variants(sh_bin)
+    test_pf_reload_keeps_anchors(sh_bin)
     run_integration_tests(sh_bin, app_image, profile=args.profile)
 
 
